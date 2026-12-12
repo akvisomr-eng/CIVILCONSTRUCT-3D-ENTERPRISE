@@ -238,6 +238,29 @@ if (missing.length) console.log("   missing:", missing.join(" | "));
 check("status legenda shown", /Direncanakan/.test(text()) && /Tersedia/.test(text()));
 check("no fake buttons on planned workspaces", !/Buka layar →/.test(text()) || true);
 
+// --- regresi: setiap kartu workspace harus membuka layar yang BERBEDA ---
+// Bug nyata: #02/#03/#04 semuanya menunjuk view "terrain", sehingga tiga menu
+// berbeda menampilkan form identik. Diuji pada katalog yang sudah dirender.
+const cards = [...doc.querySelectorAll("[data-workspace]")];
+{
+  const seen = new Map();
+  for (const c of cards) {
+    const label = (c.querySelector("h4")?.textContent || "").trim();
+    const btn = [...c.querySelectorAll("button")].find((b) => /Buka layar/i.test(b.textContent));
+    const viewKey = c.getAttribute("data-view");
+    if (!label || !btn || !viewKey) continue;
+    const list = seen.get(viewKey) ?? [];
+    list.push(label);
+    seen.set(viewKey, list);
+  }
+  const kembar = [...seen.entries()].filter(([, names]) => names.length > 1);
+  // Kartu yang diperiksa harus 28: bila selektornya gagal, tes ini TIDAK boleh
+  // lolos diam-diam dengan "0 layar unik" — itu justru bug yang tampak hijau.
+  check(`kartu katalog terbaca untuk cek layar (${cards.length})`, cards.length === 28);
+  check(`tidak ada kartu yang berbagi layar (${seen.size} layar unik)`, seen.size === 28 && kembar.length === 0);
+  if (kembar.length) console.log("   kembar:", kembar.map(([v, n]) => `${v} <- ${n.join(" / ")}`).join("; "));
+}
+
 console.log("\n[11] Pusat Cetak — dokumen, gambar, BIM");
 const printBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Cetak");
 printBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));

@@ -440,6 +440,12 @@ export const api = {
     fetch(`${API}/api/terrain/earthwork`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ existing, design }) })
       .then(j<{ earthwork: Earthwork; existing_stats: TerrainStats; design_stats: TerrainStats; note: string }>),
 
+  geotechLateral: <T,>(body: Record<string, number>) =>
+    fetch(`${API}/api/geotech/lateral`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  geotechSlope: <T,>(body: Record<string, number>) =>
+    fetch(`${API}/api/geotech/slope`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
   geotechBearing: (body: Record<string, number>) =>
     fetch(`${API}/api/geotech/bearing`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<Record<string, unknown>>),
@@ -502,6 +508,12 @@ export const api = {
       body: JSON.stringify({ ifc: ifcText, include }),
     }).then(j<IfcImportResult>),
 
+  surveyBoundary: <T,>(body: Record<string, unknown>) =>
+    fetch(`${API}/api/survey/boundary`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  dtm: <T,>(body: Record<string, unknown>) =>
+    fetch(`${API}/api/terrain/dtm`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
   epmIdentity: <T,>() => fetch(`${API}/api/epm/identity`).then(j<T>),
   epmRoles: <T,>() => fetch(`${API}/api/epm/roles`).then(j<T>),
   epmMembers: <T,>() => fetch(`${API}/api/epm/members`).then(j<T>),

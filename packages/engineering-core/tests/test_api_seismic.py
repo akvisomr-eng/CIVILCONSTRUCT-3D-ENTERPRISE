@@ -160,3 +160,82 @@ def test_pile_group_demo_is_get_verifiable(port):
     assert body["n_pile"] == 9
     assert 0 < body["efficiency"] < 1
     assert body["summary"]["count"] == 1
+
+
+# ---- survei & DTM (#02, #03) ------------------------------------------------
+
+def test_survey_boundary_matches_analytic_area(port):
+    """Persegi 30×24 m: luas 720 m², keliling 108 m."""
+    status, body = _post(port, "/api/survey/boundary", {
+        "polygon": [[0, 0], [30, 0], [30, 24], [0, 24]],
+        "z": [12.4, 12.85, 12.62, 12.2],
+    })
+    assert status == 200
+    assert body["area"] == pytest.approx(720.0, abs=1e-9)
+    assert body["perimeter"] == pytest.approx(108.0, abs=1e-9)
+    assert body["point_count"] == 4
+    assert body["z_stats"]["n"] == 4
+    assert body["z_stats"]["range"] == pytest.approx(0.65, abs=1e-9)
+
+
+def test_survey_boundary_triangle_area(port):
+    """Segitiga siku 4×3: luas 6 m² (bukan 12 — setengahnya)."""
+    status, body = _post(port, "/api/survey/boundary", {
+        "polygon": [[0, 0], [4, 0], [0, 3]],
+    })
+    assert status == 200
+    assert body["area"] == pytest.approx(6.0, abs=1e-9)
+    assert body["z_stats"] is None
+
+
+def test_survey_boundary_rejects_degenerate_polygon(port):
+    status, body = _post(port, "/api/survey/boundary", {"polygon": [[0, 0], [1, 1]]})
+    assert status == 400
+    assert "3 titik" in json.dumps(body, ensure_ascii=False)
+
+
+def test_dtm_reports_contours_and_slope(port):
+    """Lereng tetap 10 m per 10 m -> 45°; kontur datar sejajar."""
+    status, body = _post(port, "/api/terrain/dtm", {
+        "grid": {"x0": 0, "y0": 0, "dx": 10, "dy": 10,
+                 "z": [[0, 0, 0], [10, 10, 10], [20, 20, 20]]},
+        "levels": 3,
+    })
+    assert status == 200
+    assert body["stats"]["min"] == pytest.approx(0.0)
+    assert body["stats"]["max"] == pytest.approx(20.0)
+    assert len(body["levels"]) == 3
+    assert body["slope"]["mean_deg"] == pytest.approx(45.0, abs=1e-9)
+    assert body["slope"]["max_deg"] == pytest.approx(45.0, abs=1e-9)
+
+
+def test_dtm_flat_surface_has_no_contours(port):
+    """Permukaan datar: tidak ada kontur, bukan kontur di mana-mana."""
+    status, body = _post(port, "/api/terrain/dtm", {
+        "grid": {"x0": 0, "y0": 0, "dx": 5, "dy": 5,
+                 "z": [[7, 7, 7], [7, 7, 7], [7, 7, 7]]},
+        "levels": 4,
+    })
+    assert status == 200
+    assert body["levels"] == []
+    assert body["slope"]["max_deg"] == pytest.approx(0.0, abs=1e-9)
+
+
+def test_dtm_contour_segments_are_world_coordinates(port):
+    """Segmen kontur memakai koordinat dunia, bukan indeks sel."""
+    _, body = _post(port, "/api/terrain/dtm", {
+        "grid": {"x0": 100, "y0": 200, "dx": 10, "dy": 10,
+                 "z": [[0, 0, 0], [10, 10, 10], [20, 20, 20]]},
+        "levels": 2,
+    })
+    seg = body["levels"][0]["segments"][0]
+    assert min(seg[0], seg[2]) >= 100
+    assert min(seg[1], seg[3]) >= 200
+
+
+def test_dtm_rejects_absurd_level_count(port):
+    status, _ = _post(port, "/api/terrain/dtm", {
+        "grid": {"x0": 0, "y0": 0, "dx": 1, "dy": 1, "z": [[0, 1], [1, 2]]},
+        "levels": 500,
+    })
+    assert status == 400

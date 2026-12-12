@@ -82,6 +82,8 @@ export default function WorkspaceCatalog({
                 <div
                   key={w.id}
                   className={`card ${isSel ? "on" : ""}`}
+                  data-workspace={w.id}
+                  data-view={w.view ?? ""}
                   onClick={() => onSelect(w)}
                   style={{ cursor: "pointer" }}
                 >

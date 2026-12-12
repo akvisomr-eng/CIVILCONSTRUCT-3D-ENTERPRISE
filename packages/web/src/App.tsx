@@ -35,6 +35,15 @@ import DroneWorkspace from "./components/DroneWorkspace";
 import CopilotWorkspace from "./components/CopilotWorkspace";
 import SeismicWorkspace from "./components/SeismicWorkspace";
 import EpmWorkspace from "./components/EpmWorkspace";
+import SurveyWorkspace from "./components/SurveyWorkspace";
+import TopographyWorkspace from "./components/TopographyWorkspace";
+import SiteWorkspace from "./components/SiteWorkspace";
+import GeotechWorkspace from "./components/GeotechWorkspace";
+import RoadWorkspace from "./components/RoadWorkspace";
+import BridgeWorkspace from "./components/BridgeWorkspace";
+import StructuralWorkspace from "./components/StructuralWorkspace";
+import BoqWorkspace from "./components/BoqWorkspace";
+import EstimationWorkspace from "./components/EstimationWorkspace";
 import StandardsWorkspace from "./components/StandardsWorkspace";
 import WorkspaceCatalog from "./components/WorkspaceCatalog";
 import PrintCenter from "./components/PrintCenter";
@@ -512,6 +521,8 @@ export default function App() {
             {view === "schedule" && <ScheduleWorkspace log={log} />}
             {view === "fabrication" && <FabricationWorkspace log={log} />}
             {view === "cost" && <CostWorkspace log={log} />}
+            {view === "boq" && <BoqWorkspace log={log} />}
+            {view === "estimation" && <EstimationWorkspace log={log} />}
             {view === "twin" && <TwinWorkspace log={log} />}
             {view === "quality" && <QualityWorkspace log={log} />}
             {view === "hse" && <HseWorkspace log={log} />}
@@ -522,6 +533,13 @@ export default function App() {
             {view === "copilot" && <CopilotWorkspace log={log} />}
             {view === "seismic" && <SeismicWorkspace log={log} />}
             {view === "epm" && <EpmWorkspace log={log} />}
+            {view === "survey" && <SurveyWorkspace log={log} />}
+            {view === "topography" && <TopographyWorkspace log={log} />}
+            {view === "site" && <SiteWorkspace log={log} />}
+            {view === "geotech" && <GeotechWorkspace log={log} />}
+            {view === "road" && <RoadWorkspace log={log} />}
+            {view === "bridge" && <BridgeWorkspace log={log} />}
+            {view === "structural" && <StructuralWorkspace log={log} />}
             {view === "standards" && <StandardsWorkspace standards={standards} />}
 
             {view === "cetak" && (

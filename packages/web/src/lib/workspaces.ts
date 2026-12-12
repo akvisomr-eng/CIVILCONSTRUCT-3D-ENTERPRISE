@@ -30,6 +30,15 @@ export type CenterView =
   | "copilot"
   | "seismic"
   | "epm"
+  | "survey"
+  | "topography"
+  | "site"
+  | "geotech"
+  | "road"
+  | "bridge"
+  | "structural"
+  | "boq"
+  | "estimation"
   | "cetak";
 
 export type WorkspaceStatus = "tersedia" | "sebagian" | "visualisasi" | "direncanakan";
@@ -103,14 +112,18 @@ export const WORKSPACES: Workspace[] = [
     group: "Survei & Lahan",
     status: "sebagian",
     summary:
-      "Permukaan tanah berbasis grid dengan koordinat lokal, statistik elevasi, dan perhitungan galian/timbunan nyata.",
-    done: ["Grid permukaan tanah + statistik elevasi", "Perhitungan volume galian/timbunan", "Kontur via API terain"],
+      "Batas lahan (luas shoelace + keliling) dan statistik elevasi titik ukur dari data yang Anda masukkan; koordinat lokal tanpa proyeksi peta.",
+    done: [
+      "Batas lahan: luas (shoelace) + keliling dari titik yang Anda isi",
+      "Statistik elevasi titik ukur (min/maks/rata-rata/beda tinggi)",
+      "Layar survei tersendiri — bukan lagi menumpang layar galian/timbunan",
+    ],
     gaps: [
       "Impor GNSS/total station (CSV/NMEA) belum ada",
-      "Transformasi sistem koordinat geografis belum ada",
-      "Poligon batas & perhitungan luas bidang belum ada",
+      "Proyeksi peta (UTM/geografis) & koreksi geoid belum ada",
+      "Reduksi sudut-jarak dan hitung perataan (least squares) belum ada",
     ],
-    view: "terrain",
+    view: "survey",
   },
   {
     no: 3,
@@ -119,10 +132,19 @@ export const WORKSPACES: Workspace[] = [
     nameEn: "Topography and Digital Terrain Modeling",
     group: "Survei & Lahan",
     status: "sebagian",
-    summary: "Digital Terrain Model berbasis grid, perataan galian/timbunan, dan endpoint kontur (level tertentu).",
-    done: ["DTM grid (nx × ny)", "Galian/timbunan metode rata-rata", "Kontur per level elevasi (API)"],
-    gaps: ["Tampilan kontur & profil memanjang di UI", "DSM/TIN dan impor point cloud (LAS/LAZ) belum ada"],
-    view: "terrain",
+    summary: "DTM grid dengan kontur berlapis (marching squares) dan peta kemiringan (gradien terpusat), ditampilkan di layar.",
+    done: [
+      "DTM grid (nx × ny) dengan statistik elevasi",
+      "Kontur berlapis + panjang total per level, tampil di layar",
+      "Peta kemiringan per titik dan kemiringan maks/rata-rata",
+      "Layar topografi tersendiri — bukan lagi layar galian/timbunan",
+    ],
+    gaps: [
+      "Profil memanjang/melintang belum ada",
+      "DSM/TIN tak teratur dan impor point cloud (LAS/LAZ) belum ada",
+      "Analisis pandangan dan volumetri berbasis TIN belum ada",
+    ],
+    view: "topography",
   },
   {
     no: 4,
@@ -131,10 +153,18 @@ export const WORKSPACES: Workspace[] = [
     nameEn: "Civil Engineering and Site Development",
     group: "Survei & Lahan",
     status: "sebagian",
-    summary: "Perencanaan elevasi tapak dan neraca tanah (cut & fill) memakai mesin terain yang sama.",
-    done: ["Permukaan rencana vs eksisting", "Neraca galian/timbunan"],
-    gaps: ["Jaringan drainase, jalan masuk, dan pekerjaan tanah bertahap belum ada"],
-    view: "terrain",
+    summary: "Neraca tanah tapak dari parameter rencana Anda: elevasi pad, kemiringan lereng, dan jarak grid — galian/timbunan dihitung terhadap tanah asli.",
+    done: [
+      "Rencana tapak dibentuk dari parameter (elevasi pad + kemiringan %)",
+      "Neraca galian/timbunan/net dengan penjelasan arti tanda",
+      "Layar pengembangan lahan tersendiri — bukan lagi layar survei",
+    ],
+    gaps: [
+      "Jaringan drainase, jalan masuk, dan pekerjaan tanah bertahap belum ada",
+      "Pemadatan/penurunan tanah dan faktor gembur (bulking) belum ada",
+      "Penentuan lokasi borrow/disposal belum ada",
+    ],
+    view: "site",
     demoId: "road_earthwork",
   },
   {
@@ -233,7 +263,7 @@ export const WORKSPACES: Workspace[] = [
       "Reaksi, gaya batang, perpindahan",
     ],
     gaps: ["Pelepasan ujung (release) & sendi internal", "Pelat/shell", "Pemeriksaan desain kode"],
-    view: "model2d",
+    view: "structural",
     demoId: "three_story_commercial",
   },
   {
@@ -323,7 +353,7 @@ export const WORKSPACES: Workspace[] = [
       "Potongan 3D lapisan tanah",
     ],
     demoId: "retaining_wall",
-    view: "foundation",
+    view: "geotech",
   },
   {
     no: 12,
@@ -406,7 +436,7 @@ export const WORKSPACES: Workspace[] = [
     summary: "Model jembatan 4 bentang menerus sebagai rangka 2D yang dapat dianalisis; bukan modul jembatan khusus.",
     done: ["Model dek menerus 4 × 20 m", "Beban UDL lalu lintas (ilustratif)", "Analisis kekakuan penuh"],
     gaps: ["Gelagar/pier/abutment sebagai objek", "Beban garis & muatan kendaraan terpisah", "Bearing & sambungan ekspansi"],
-    view: "model2d",
+    view: "bridge",
     demoId: "multi_span_bridge",
   },
   {
@@ -419,7 +449,7 @@ export const WORKSPACES: Workspace[] = [
     summary: "Hanya pekerjaan tanah koridor (galian/timbunan). Alinyemen dan lapis perkerasan belum ada.",
     done: ["Cut & fill koridor dari grid terain"],
     gaps: ["Alinyemen horizontal/vertikal", "Superelevasi & penampang melintang", "Lapis perkerasan & drainase", "Kuantitas jalan"],
-    view: "terrain",
+    view: "road",
     demoId: "road_earthwork",
   },
   {
@@ -596,7 +626,7 @@ export const WORKSPACES: Workspace[] = [
       "Faktor susut/waste",
       "Tarik volume BIM → BOQ otomatis (kini volume diinput)",
     ],
-    view: "cost",
+    view: "boq",
   },
   {
     no: 24,
@@ -619,7 +649,7 @@ export const WORKSPACES: Workspace[] = [
       "Integrasi otomatis volume BIM → BOQ (kini volume diinput)",
       "WBS, jadwal pembayaran, dan kurva biaya proyek tersimpan",
     ],
-    view: "cost",
+    view: "estimation",
   },
   {
     no: 25,

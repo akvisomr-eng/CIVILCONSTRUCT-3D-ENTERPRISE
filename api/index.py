@@ -1432,6 +1432,81 @@ def _earthwork(_p, _q, _b, body):
     })
 
 
+@route("POST", "api/survey/boundary")
+def _survey_boundary(_p, _q, _b, body):
+    """Luas & keliling batas lahan (shoelace) + statistik elevasi titik ukur."""
+    try:
+        polygon = [(float(x), float(y)) for x, y in body["polygon"]]
+    except (KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"polygon harus daftar [x, y]: {e}")
+    if len(polygon) < 3:
+        raise ApiError(400, "batas lahan butuh minimal 3 titik")
+    geom = terrain.boundary_area_and_perimeter(polygon)
+
+    zs = [float(v) for v in (body.get("z") or [])]
+    z_stats = None
+    if zs:
+        z_stats = {
+            "n": len(zs),
+            "min": min(zs),
+            "max": max(zs),
+            "mean": sum(zs) / len(zs),
+            "range": max(zs) - min(zs),
+        }
+    return 200, clean({
+        **geom,
+        "z_stats": z_stats,
+        "point_count": len(polygon),
+        "notes": [
+            "Koordinat diperlakukan sebagai bidang datar lokal; tanpa proyeksi peta.",
+            "Luas memakai rumus shoelace pada poligon tertutup.",
+        ],
+    })
+
+
+@route("POST", "api/terrain/dtm")
+def _terrain_dtm(_p, _q, _b, body):
+    """DTM: statistik, kontur berlapis, dan peta kemiringan dari satu grid."""
+    try:
+        grid = terrain.GridSurface.from_dict(body["grid"])
+    except Exception as e:
+        raise ApiError(400, f"Grid tidak valid: {e}")
+    n_levels = int(body.get("levels", 6) or 6)
+    if n_levels < 2 or n_levels > 40:
+        raise ApiError(400, "levels harus antara 2 dan 40")
+
+    stats = grid.elevation_stats()
+    lo, hi = stats["min"], stats["max"]
+    span = hi - lo
+    levels = []
+    if span > 0:
+        for k in range(1, n_levels + 1):
+            lv = lo + span * k / (n_levels + 1)
+            segs = grid.contour(lv)
+            levels.append({
+                "level": lv,
+                "count": len(segs),
+                "segments": [list(s) for s in segs],
+            })
+
+    slope = grid.slope_deg()
+    return 200, clean({
+        "nx": grid.nx, "ny": grid.ny, "dx": grid.dx, "dy": grid.dy,
+        "stats": stats,
+        "levels": levels,
+        "slope": {
+            "max_deg": float(slope.max()),
+            "mean_deg": float(slope.mean()),
+            "grid": slope.tolist(),
+        },
+        "notes": [
+            "Kontur memakai marching squares pada grid teratur.",
+            "Kemiringan memakai gradien terpusat; tepi grid kurang akurat.",
+            "TIN tak teratur, impor LAS/LAZ, dan profil memanjang belum ada.",
+        ],
+    })
+
+
 @route("POST", "api/terrain/contour")
 def _contour(_p, _q, _b, body):
     grid = terrain.GridSurface.from_dict(body["grid"])

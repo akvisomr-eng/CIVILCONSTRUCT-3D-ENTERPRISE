@@ -743,3 +743,36 @@ dan selalu dimulai dari akar (versi 1), bukan dari versi yang diminta.
 pelaku. Entitas **tanpa** `organization_id` dihitung pelanggaran — memperlakukannya
 sebagai milik bersama persis kebalikan dari deny-by-default. Rute ini menyatakan
 bahwa ia memeriksa daftar yang diberikan, bukan memindai seluruh basis data.
+
+### Satu kartu, satu layar
+
+Bug yang ditutup: **tujuh pasang kartu menunjuk view yang sama**. #02/#03/#04
+semuanya `terrain`, #08/#15 `model2d`, #11 berbagi `foundation` dengan #12,
+#16 menumpang `terrain`, dan #23/#24 berbagi `cost`. Akibatnya pengguna menekan
+"Buka layar" pada menu berbeda dan mendapat form identik — menu berbohong
+tentang dirinya sendiri.
+
+Sekarang 28 kartu memakai 28 view unik:
+
+| # | View | Isi |
+|---|---|---|
+| 02 | `survey` | Batas lahan (shoelace + keliling), statistik elevasi titik ukur |
+| 03 | `topography` | DTM: kontur berlapis, peta kemiringan |
+| 04 | `site` | Neraca tanah dari parameter pad & kemiringan |
+| 08 | `structural` | Pemeriksaan hasil: status solver, DOF, reaksi, gaya batang |
+| 11 | `geotech` | Tekanan tanah Rankine (Ka/Kp/Pa) dan stabilitas lereng |
+| 15 | `bridge` | Analisis 4 bentang menerus, momen & defleksi |
+| 16 | `road` | Profil memanjang koridor & pekerjaan tanah |
+| 23 | `boq` | Kuantitas: volume & berat |
+| 24 | `estimation` | Harga: basis harga dengan sumber & tanggal |
+
+Rute baru: `POST /api/survey/boundary` dan `POST /api/terrain/dtm`
+(statistik + kontur berlapis + peta kemiringan).
+
+Smoke test produksi (`npm run smoke`) kini memeriksa katalog yang dirender:
+jumlah kartu harus tepat 28 dan jumlah view unik harus 28. Sebelumnya
+pemeriksaan ini mustahil; sekarang ia gagal keras bila ada view kembar.
+
+**Jebakan satuan:** semua model demo memakai `force: N`. Momen jembatan
+1.928.571 N·m ditampilkan apa adanya sebagai "kNm" akan salah 1000×. Layar
+membaca `model.units.force` dan membagi hanya bila satuannya N.
