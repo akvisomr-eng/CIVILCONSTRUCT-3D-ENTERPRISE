@@ -12,7 +12,7 @@ klaim keberhasilan.
 |---|---|---|
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
-| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`, production `READY` + `PROMOTED` |
+| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY` (commit `8eaca00`), `READY` + `PROMOTED`, alias diberikan |
 | API di Vercel | **Terpasang, diuji lokal** | `api/index.py`, runtime Python, 18 rute, mesin `cengine` ikut dibundel |
 | API ↔ Supabase | **Belum diverifikasi end-to-end** | Callback PostgREST belum pernah dijalankan dari function Vercel (lihat §6) |
 
@@ -22,14 +22,15 @@ klaim keberhasilan.
 
 | Tujuan | URL |
 |---|---|
-| Aplikasi (production) | `https://civilconstruct-3d-enterprise-akvisio-autohost.vercel.app` |
+| Aplikasi (production) | `https://civilconstruct-3d-enterprise.vercel.app` |
+| URL deployment aktif | `https://civilconstruct-3d-enterprise-2qg25ikn1-akvisio-autohost.vercel.app` |
 | Alias branch | `https://civilconstruct-3d-enterprise-git-arena-dabf9f-akvisio-autohost.vercel.app` |
-| API health | `https://civilconstruct-3d-enterprise-akvisio-autohost.vercel.app/api/health` |
+| API health | `https://civilconstruct-3d-enterprise.vercel.app/api/health` |
 | Supabase REST | `https://wvncqscywrhjznxbrxdj.supabase.co/rest/v1/` |
 | Dasbor Vercel | `https://vercel.com/akvisio-autohost/civilconstruct-3d-enterprise` |
 
-> Catatan: dua URL `vercel.app` di atas adalah alamat deployment dan alias
-> branch. Ini **bukan** domain kustom.
+> Catatan: ketiganya alamat `vercel.app` (alias produksi, URL deployment, alias
+> branch). Ini **bukan** domain kustom.
 
 ---
 
@@ -125,7 +126,9 @@ Terverifikasi dengan query: 16 kolom pada 2 tabel, `relrowsecurity = true`,
 4. **Satu deployment percobaan berstatus ERROR** (`dpl_WBjBMDc6…`,
    `missing_lock_file`) sejak sebelum deploy Git berhasil. Itu deploy uji
    berbasis file, bukan deploy produksi. Produksi aktif adalah
-   `dpl_AxCM9vsTKviWeKMvBgeHhY5ADQnF`.
+   `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY`.
+   Riwayat: `dpl_AxCM9vsTKviWeKMvBgeHhY5ADQnF` (commit `8070431`) sudah READY
+   lebih dulu, lalu digantikan deployment di atas.
 5. **Deployment berumur 30 hari** menurut pengaturan akun
    (`deploymentExpiration.expirationDays: 30`).
 6. **Region tunggal `iad1`.** Latensi dari Indonesia tinggi; Supabase berada di
@@ -157,6 +160,13 @@ Periksa `/api/health`:
 
 Setelah mengubah env var, **deploy ulang** — env tidak berlaku surut pada
 deployment yang sudah jadi.
+
+**Bukti yang sudah ada vs belum.** Deployment ini membuktikan function Python
+terbangun dan berjalan (`lambdaRuntimeStats: {"python":1}`,
+`status: READY`). Yang **belum** terbukti adalah panggilan balik dari function
+ke PostgREST, karena sandbox pengembangan tidak punya jalur TLS ke
+`*.supabase.co`. Untuk menutup celah ini, cukup buka `/api/health` sekali dari
+jaringan biasa, lalu cocokkan `storage.status` dengan tabel di atas.
 
 ---
 
