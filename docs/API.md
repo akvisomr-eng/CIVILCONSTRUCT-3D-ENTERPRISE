@@ -542,3 +542,94 @@ Mengembalikan `matrix` (3×3), `residual_rms_m`, `residual_max_m`,
 
 > **Aturan produk:** `all_within: true` berarti **cocok dengan toleransi**,
 > bukan pernyataan aman. Keputusan tetap pada surveyor/pengawas.
+
+## Gambar CAD 2D → DXF (#5)
+
+Ekspor gambar 2D menjadi **berkas DXF R12 (AC1009)** yang dapat dibuka di
+AutoCAD, BricsCAD, LibreCAD, dan QCAD. Nilai minimal (R12) dipilih karena
+dibaca hampir semua perangkat lunak, termasuk versi lama.
+
+### `GET /api/cad2d/demo/dxf`
+Mengunduh gambar contoh sebagai berkas, bukan JSON:
+
+* `Content-Type: application/dxf`
+* `Content-Disposition: attachment; filename="gambar-contoh.dxf"`
+
+Isi: polyline dinding, garis pintu, busur, dan teks. Satuan gambar
+dinyatakan lewat `$INSUNITS = 4` (milimeter).
+
+### `GET /api/cad2d/demo/dxf/summary`
+Rekap isi DXF tanpa mengunduh — berguna untuk memeriksa hasil tanpa membuka CAD:
+
+```json
+{
+  "entity_count": 11,
+  "by_type": { "polyline": 1, "line": 7, "arc": 1, "text": 2 },
+  "by_layer": { "DINDING": 2, "PINTU": 1, "DIM": 8 },
+  "bytes": 1012,
+  "format": "DXF R12 (AC1009)",
+  "notes": [
+    "Dimensi ditulis sebagai LINE+TEXT, bukan DIMENSION asosiatif.",
+    "Hanya entitas 2D; blok/hatch/xref tidak ditulis."
+  ]
+}
+```
+
+> **Celah terbuka:** DWG (format biner Autodesk) **tidak** didukung. DWG
+> memerlukan pustaka berpemilik; menulisnya sendiri berisiko menghasilkan
+> berkas yang ditolak CAD. Gunakan DXF.
+
+## Impor IFC (#7 BIM)
+
+Parser STEP `cengine.ifc` membaca berkas IFC4 dan mengubah geometri
+*swept solid* menjadi model bangunan yang dapat dihitung. IFC adalah teks
+ASCII, sehingga berkas dikirim sebagai string di dalam JSON — bukan unggahan
+biner.
+
+### `GET /api/bim/demo/ifc/summary`
+Rekap berkas contoh bawaan (IFC4 sah, dihasilkan IfcOpenShell):
+
+```json
+{
+  "schema": "IFC4",
+  "entity_count": 67,
+  "length_unit": "mm",
+  "length_scale": 0.001,
+  "storeys": [ { "name": "Lantai 1", "elevation_m": 0.0 },
+               { "name": "Lantai 2", "elevation_m": 3.2 } ],
+  "walls": 2, "slabs": 1, "roofs": 0, "openings": 0,
+  "skipped": {},
+  "unit_note": "Geometri IFC dibaca dalam satuan berkas lalu dikonversi ke milimeter — satuan internal cengine.bim."
+}
+```
+
+### `POST /api/bim/import/ifc`
+```json
+{ "ifc": "<isi berkas .ifc sebagai teks>",
+  "include": ["summary", "takeoff", "plan", "clash"],
+  "level": "Lantai 1",
+  "name": "Gedung A" }
+```
+
+`include` opsional (bawaan `["summary"]`): `summary`, `takeoff` (rekap volume
+per level), `plan` (denah potong), `clash` (deteksi benturan). `level` dipakai
+untuk `plan`. Batas ukuran 8 MB.
+
+Balasan memuat `import` (ringkasan), `takeoff`, `plan`, atau `clash` sesuai
+permintaan, plus `note` yang menyatakan metode.
+
+**Cara kerja satuan** — bagian paling rawan:
+
+1. `IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)` → `length_scale = 0.001`.
+2. Koordinat profil di berkas dikalikan skala **tepat satu kali**, di
+   `_extruded_footprint`.
+3. `IfcBuildingStorey.Elevation` diperlakukan terpisah: nilai < 100 dianggap
+   meter, ≥ 100 dianggap satuan berkas. Penulis berbeda (termasuk
+   IfcOpenShell) menyimpan elevasi dalam meter meski geometri dalam mm.
+4. Model hasil impor dikonversi ke **milimeter** agar cocok dengan
+   `cengine.bim`; `takeoff` lalu melaporkan volume dalam m³.
+
+> **Celah terbuka:** ekspor balik ke `.ifc` belum ada. Bukaan dibaca dari
+> `IfcOpeningElement` (void) atau dari filler pintu/jendela, dan sumbernya
+> ditandai. Elemen yang tidak dapat dibaca sebagai swept solid dihitung di
+> `skipped` — volumenya **tidak** ikut pada `takeoff`, dan UI menyatakannya.

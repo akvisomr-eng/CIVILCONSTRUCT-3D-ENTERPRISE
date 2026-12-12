@@ -13,6 +13,8 @@ export type CenterView =
   | "results"
   | "terrain"
   | "standards"
+  | "bim-import"
+  | "cad-export"
   | "cetak";
 
 export type WorkspaceStatus = "tersedia" | "sebagian" | "visualisasi" | "direncanakan";
@@ -125,7 +127,7 @@ export const WORKSPACES: Workspace[] = [
     group: "CAD & BIM",
     status: "sebagian",
     summary:
-      "Mesin geometri CAD berjalan: primitif, offset, trim, fillet, extend, layer, dimensi, snap, dan riwayat undo/redo lewat /api/cad2d/*.",
+      "Mesin geometri CAD berjalan: primitif, offset, trim, fillet, extend, layer, dimensi, snap, riwayat undo/redo, dan ekspor DXF lewat /api/cad2d/*.",
     done: [
       "Penampil 2D to-scale (bukan drafting)",
       "Primitif: garis, polyline (tertutup/terbuka), busur, lingkaran",
@@ -136,15 +138,17 @@ export const WORKSPACES: Workspace[] = [
       "Snap: ujung, persilangan, tengah, pusat, grid — dengan prioritas tetap",
       "Undo/redo berbasis snapshot dengan batas riwayat",
       "Extent gambar yang benar untuk busur (bukan lingkaran penuh)",
+      "Ekspor DXF R12 (AC1009) yang terbaca CAD: polyline, garis, busur, teks, layer, dimensi",
     ],
     gaps: [
       "Editor grafis interaktif — kini mesin lewat API, belum UI gambar",
-      "Ekspor DXF/DWG",
+      "Ekspor DWG (biner Autodesk) — hanya DXF yang tersedia",
       "Hatch/arsir dan pattern material",
       "Spline, ellips, blok & atribut, xref",
       "Skala cetak & tata letak lembar",
       "Dimension style (panah, teks, toleransi) yang dapat diatur",
     ],
+    view: "cad-export",
   },
   {
     no: 6,
@@ -168,7 +172,7 @@ export const WORKSPACES: Workspace[] = [
     group: "CAD & BIM",
     status: "sebagian",
     summary:
-      "Entitas BIM ber-atribut (dinding, pintu, jendela, pelat, atap, tangga, level, grid) dengan jadwal material, denah, potongan, clash detection, dan pemetaan IFC lewat /api/bim/*.",
+      "Entitas BIM ber-atribut (dinding, pintu, jendela, pelat, atap, tangga, level, grid) dengan jadwal material, denah, potongan, clash detection, pemetaan kelas IFC4, dan impor berkas IFC STEP lewat /api/bim/*.",
     done: [
       "Massing 3D dari model struktur",
       "Label elevasi lantai",
@@ -180,10 +184,12 @@ export const WORKSPACES: Workspace[] = [
       "Potongan vertikal dengan elevasi dasar & puncak",
       "Clash detection: membedakan sambungan, tembus, dan berdekatan",
       "Pemetaan kelas IFC4 beserta atribut",
+      "Impor berkas IFC4 STEP (.ifc) nyata: profil swept solid, satuan mm/cm/m, elevasi lantai, bukaan dari void",
+      "Rekap hasil impor: satuan terdeteksi, jumlah dinding/pelat/atap, elemen yang dilewati dihitung",
       "Model bangunan demonstrasi 2 lantai (SINTETIS)",
     ],
     gaps: [
-      "Serialisasi berkas IFC STEP (.ifc) — kini hanya pemetaan kelas",
+      "Ekspor balik model ke berkas .ifc (impor sudah; tulis STEP belum)",
       "Solid modeling presisi (bukaan sebagai potongan volume)",
       "Join otomatis sudut dinding",
       "Penggambaran denah/potongan menjadi gambar CAD",
@@ -191,7 +197,7 @@ export const WORKSPACES: Workspace[] = [
       "Penyuntingan model di layar 3D (kini lewat API)",
       "Kolom, balok arsitektur, dan kusen",
     ],
-    view: "massing",
+    view: "bim-import",
   },
   {
     no: 8,

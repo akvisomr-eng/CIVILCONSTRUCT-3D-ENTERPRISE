@@ -149,6 +149,26 @@ class Circle:
                 "area": self.area(), "layer": self.layer}
 
 
+@dataclass
+class Text:
+    """Teks satu baris pada gambar (label, catatan, keterangan)."""
+
+    point: Point
+    value: str
+    height: float = 250.0
+    layer: str = "0"
+
+    def __post_init__(self) -> None:
+        if not self.value.strip():
+            raise ValueError("nilai teks tidak boleh kosong")
+        if self.height <= 0:
+            raise ValueError("tinggi teks harus > 0")
+
+    def as_dict(self) -> Dict[str, object]:
+        return {"type": "text", "point": list(self.point), "value": self.value,
+                "height": self.height, "layer": self.layer}
+
+
 # ---------------------------------------------------------------------------
 # Operasi geometri
 # ---------------------------------------------------------------------------
@@ -352,6 +372,35 @@ class Dimension:
         if self.text:
             return self.text
         return f"{self.measured():.1f}"
+
+    def to_entities(self) -> List[object]:
+        """Pecah dimensi menjadi garis + teks yang dapat digambar/diekspor.
+
+        Dimensi lurus sejajar sumbu: garis ukur di antara dua garis bantu,
+        garis bantu dari titik ukur ke garis ukur, dan teks label terpusat.
+        Offset diberikan tegak lurus arah ukur.
+        """
+        p1 = (float(self.p1[0]), float(self.p1[1]))
+        p2 = (float(self.p2[0]), float(self.p2[1]))
+        dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+        length = math.hypot(dx, dy)
+        if length == 0:
+            raise ValueError("dimensi dengan dua titik berimpit tidak dapat digambar")
+        # vektor normal satuan (tegak lurus arah ukur)
+        nx, ny = -dy / length, dx / length
+        a = (p1[0] + nx * self.offset, p1[1] + ny * self.offset)
+        b = (p2[0] + nx * self.offset, p2[1] + ny * self.offset)
+
+        height = max(abs(self.offset) * 0.25, 1.0)
+        mid = ((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0)
+        label_point = (mid[0] + nx * height * 0.6, mid[1] + ny * height * 0.6)
+
+        return [
+            Line(a, b, self.layer),        # garis ukur
+            Line(p1, a, self.layer),       # garis bantu 1
+            Line(p2, b, self.layer),       # garis bantu 2
+            Text(label_point, self.label(), height, self.layer),
+        ]
 
     def as_dict(self) -> Dict[str, object]:
         return {"type": "dimension", "p1": list(self.p1), "p2": list(self.p2),

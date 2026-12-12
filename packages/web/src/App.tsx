@@ -18,6 +18,8 @@ import FrameViewport2D from "./components/FrameViewport2D";
 // Loading it lazily keeps it off the critical path for every other screen.
 const MassingViewport3D = lazy(() => import("./components/MassingViewport3D"));
 import TerrainWorkspace from "./components/TerrainWorkspace";
+import BimImportWorkspace from "./components/BimImportWorkspace";
+import CadExportWorkspace from "./components/CadExportWorkspace";
 import StandardsWorkspace from "./components/StandardsWorkspace";
 import WorkspaceCatalog from "./components/WorkspaceCatalog";
 import PrintCenter from "./components/PrintCenter";
@@ -379,9 +381,11 @@ export default function App() {
             <div className="seg">
               <button className={view === "proyek" ? "on" : ""} onClick={() => openView("proyek")}>Ruang Kerja</button>
               <button className={view === "model2d" ? "on" : ""} onClick={() => openView("model2d")}>Model 2D</button>
+              <button className={view === "cad-export" ? "on" : ""} onClick={() => openView("cad-export")}>CAD 2D</button>
               <button className={view === "massing" ? "on" : ""} onClick={() => openView("massing")}>Massing 3D</button>
               <button className={view === "results" ? "on" : ""} onClick={() => openView("results")}>Hasil</button>
               <button className={view === "terrain" ? "on" : ""} onClick={() => openView("terrain")}>Terain</button>
+              <button className={view === "bim-import" ? "on" : ""} onClick={() => openView("bim-import")}>Impor IFC</button>
               <button className={view === "standards" ? "on" : ""} onClick={() => openView("standards")}>Standar</button>
               <button className={view === "cetak" ? "on" : ""} onClick={() => openView("cetak")}>Cetak</button>
             </div>
@@ -486,6 +490,8 @@ export default function App() {
             )}
 
             {view === "terrain" && <TerrainWorkspace log={log} />}
+            {view === "bim-import" && <BimImportWorkspace log={log} />}
+            {view === "cad-export" && <CadExportWorkspace log={log} />}
             {view === "standards" && <StandardsWorkspace standards={standards} />}
 
             {view === "cetak" && (

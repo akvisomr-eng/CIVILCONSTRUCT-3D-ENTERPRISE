@@ -23,8 +23,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_li
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import (ar, bim, cad2d, concrete, copilot, cost, demo_projects, fabrication,  # noqa: E402
-                     geotech, hydraulics, pointcloud, quality, rbac, schedule4d,
+from cengine import (ar, bim, cad2d, concrete, copilot, cost, demo_projects, dxf, fabrication,  # noqa: E402
+                     geotech, hydraulics, ifc, pointcloud, quality, rbac, schedule4d,
                      sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
@@ -902,6 +902,98 @@ def _copilot_review(_p, _q, _b, body):
                        "rule": "Kopilot hanya menyarankan; tidak pernah menyatakan struktur aman."})
 
 
+# ---- ekspor DXF (#5) ----
+@route("GET", "api/cad2d/demo/dxf")
+def _cad_dxf_demo(_p, _q, _b, _body):
+    """Unduh gambar contoh sebagai berkas DXF R12."""
+    text = dxf.to_dxf(cad2d.demo_drawing())
+    return 200, RawFile(text, "application/dxf", "gambar-contoh.dxf")
+
+
+@route("GET", "api/cad2d/demo/dxf/summary")
+def _cad_dxf_summary(_p, _q, _b, _body):
+    """Rekap isi DXF contoh: jumlah entitas per jenis & layer (tanpa unduh)."""
+    return 200, clean(dxf.dxf_summary(dxf.to_dxf(cad2d.demo_drawing())))
+
+
+# ---- impor IFC (#7 BIM) ----
+def _ifc_demo_text():
+    """Berkas contoh IFC4 sah (dibuat IfcOpenShell 0.9, bukan tulisan tangan)."""
+    from cengine.demo_ifc import DEMO_IFC
+    return DEMO_IFC
+
+
+def _ifc_summary(imp):
+    """Ringkasan impor — sebutkan satuan agar skala bisa diperiksa pengguna."""
+    s = imp.summary()
+    return {
+        "schema": s["schema"],
+        "entity_count": s["entity_count"],
+        "length_unit": s["length_unit"],
+        "length_scale": s["length_scale"],
+        "storeys": [
+            {"name": st["name"], "elevation_m": round(float(st["elevation"]), 4)}
+            for st in imp.storeys
+        ],
+        "walls": len(imp.walls),
+        "slabs": len(imp.slabs),
+        "roofs": len(imp.roofs),
+        "openings": len(imp.openings),
+        "skipped": s["skipped"],
+        "unit_note": ("Geometri IFC dibaca dalam satuan berkas lalu dikonversi ke "
+                      "milimeter — satuan internal cengine.bim."),
+    }
+
+
+@route("GET", "api/bim/demo/ifc/summary")
+def _ifc_demo_summary(_p, _q, _b, _body):
+    """Rekap berkas IFC contoh tanpa mengunduh."""
+    try:
+        imp = ifc.parse_ifc(_ifc_demo_text())
+    except ifc.IfcError as e:
+        raise ApiError(500, f"berkas contoh tidak dapat dibaca: {e}")
+    return 200, clean(_ifc_summary(imp))
+
+
+@route("POST", "api/bim/import/ifc")
+def _ifc_import(_p, _q, _b, body):
+    """Impor IFC dari teks STEP.
+
+    Body: {"ifc": "<isi berkas IFC>", "include": ["summary","takeoff","plan"]}
+    Berkas dikirim sebagai teks (IFC adalah STEP ASCII), maksimum 8 MB.
+    """
+    if not body or not isinstance(body.get("ifc"), str):
+        raise ApiError(400, "Field 'ifc' wajib berisi teks berkas IFC")
+    text = body["ifc"]
+    if len(text) > 8_000_000:
+        raise ApiError(413, "berkas IFC melebihi batas 8 MB")
+    try:
+        imp = ifc.parse_ifc(text)
+        model = ifc.ifc_model_to_building(imp, name=str(body.get("name") or "Impor IFC"))
+    except ifc.IfcError as e:
+        raise ApiError(400, f"IFC tidak dapat dibaca: {e}")
+    except Exception as e:  # noqa: BLE001 - masukan pengguna
+        raise ApiError(400, f"IFC tidak sah: {e}")
+
+    include = body.get("include") or ["summary"]
+    if not isinstance(include, list):
+        raise ApiError(400, "Field 'include' harus berupa daftar")
+    out = {"ok": True}
+    if "summary" in include:
+        out["import"] = _ifc_summary(imp)
+    if "takeoff" in include:
+        out["takeoff"] = bim.quantity_takeoff(model)
+    if "plan" in include:
+        level = body.get("level") or next(iter(model.levels))
+        out["level"] = level
+        out["plan"] = bim.storey_plan(model, str(level))
+    if "clash" in include:
+        out["clash"] = bim.clash_report(model)
+    out["note"] = ("Impor IFC menghitung dari geometri swept solid; bukaan tanpa "
+                   "void dihitung dari filler dan ditandai sumbernya.")
+    return 200, clean(out)
+
+
 # ---- rekayasa AR: registrasi & penempatan lapangan (#22) ----
 @route("GET", "api/ar/demo/registration")
 def _ar_demo(_p, _q, _b, _body):
@@ -1294,6 +1386,25 @@ def _project_delete(p, _q, headers, _body):
 
 
 # ---------------------------------------------------------------------------
+# Balasan berkas (unduhan)
+# ---------------------------------------------------------------------------
+class RawFile:
+    """Balasan non-JSON: isi berkas + tipe MIME + nama unduhan.
+
+    Dispatcher membalas JSON untuk semua rute; kelas ini adalah satu-satunya
+    jalur yang mengirim isi berkas apa adanya (mis. DXF) agar pengguna dapat
+    mengunduhnya, bukan menyalin JSON berisi teks berkas.
+    """
+
+    __slots__ = ("content", "mime", "filename")
+
+    def __init__(self, content: str, mime: str, filename: str):
+        self.content = content
+        self.mime = mime
+        self.filename = filename
+
+
+# ---------------------------------------------------------------------------
 # HTTP handler Vercel
 # ---------------------------------------------------------------------------
 class handler(BaseHTTPRequestHandler):
@@ -1325,6 +1436,18 @@ class handler(BaseHTTPRequestHandler):
         if not getattr(self, "_head_only", False):
             self.wfile.write(raw)
 
+    def _raw(self, status: int, file: RawFile):
+        raw = file.content.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", file.mime)
+        self.send_header("Content-Length", str(len(raw)))
+        self.send_header("Content-Disposition", f'attachment; filename="{file.filename}"')
+        self.send_header("Cache-Control", "no-store, no-cache, max-age=0, must-revalidate")
+        self._cors()
+        self.end_headers()
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(raw)
+
     def _dispatch(self, method: str):
         parsed = urlparse(self.path)
         path = parsed.path.strip("/")
@@ -1350,7 +1473,10 @@ class handler(BaseHTTPRequestHandler):
             if params is not None:
                 try:
                     status, payload = fn(params, query, self.headers, body)
-                    self._json(status, payload)
+                    if isinstance(payload, RawFile):
+                        self._raw(status, payload)
+                    else:
+                        self._json(status, payload)
                 except ApiError as e:
                     self._json(e.status, {"detail": e.detail})
                 except Exception as e:  # galat tak terduga tetap dilaporkan jujur

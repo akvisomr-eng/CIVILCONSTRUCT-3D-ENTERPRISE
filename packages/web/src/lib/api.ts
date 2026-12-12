@@ -1,3 +1,54 @@
+
+// ---------- ekspor DXF ----------
+export interface DxfSummary {
+  entity_count: number;
+  by_type: Record<string, number>;
+  by_layer: Record<string, number>;
+  bytes: number;
+  format: string;
+  notes: string[];
+}
+
+// ---------- impor IFC ----------
+export interface IfcStorey {
+  name: string;
+  elevation_m: number;
+}
+
+export interface IfcSummary {
+  schema: string;
+  entity_count: number;
+  length_unit: string;
+  length_scale: number;
+  storeys: IfcStorey[];
+  walls: number;
+  slabs: number;
+  roofs: number;
+  openings: number;
+  skipped: Record<string, number>;
+  unit_note: string;
+}
+
+export interface IfcTakeoffLevel {
+  wall_volume_m3: number;
+  wall_net_area_m2: number;
+  slab_volume_m3: number;
+  slab_area_m2: number;
+  roof_area_m2: number;
+  doors: number;
+  windows: number;
+}
+
+export type IfcInclude = "summary" | "takeoff" | "plan" | "clash";
+
+export interface IfcImportResult {
+  ok: boolean;
+  import?: IfcSummary;
+  takeoff?: { by_level: Record<string, IfcTakeoffLevel>; by_material?: Record<string, unknown>; total?: unknown };
+  plan?: Record<string, unknown>;
+  level?: string;
+  note: string;
+}
 /**
  * Typed API client + shared domain types for the workstation.
  *
@@ -231,6 +282,20 @@ export const api = {
   earthwork: (existing: unknown, design: unknown) =>
     fetch(`${API}/api/terrain/earthwork`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ existing, design }) })
       .then(j<{ earthwork: Earthwork; existing_stats: TerrainStats; design_stats: TerrainStats; note: string }>),
+
+  // ---- ekspor DXF (#5 CAD 2D) ----
+  dxfSummary: () => fetch(`${API}/api/cad2d/demo/dxf/summary`).then(j<DxfSummary>),
+  /** URL unduhan langsung — dipakai sebagai href tombol, bukan fetch. */
+  dxfDownloadUrl: () => `${API}/api/cad2d/demo/dxf`,
+
+  // ---- impor IFC (#7 BIM) ----
+  ifcDemoSummary: () => fetch(`${API}/api/bim/demo/ifc/summary`).then(j<IfcSummary>),
+  ifcImport: (ifcText: string, include: IfcInclude[] = ["summary", "takeoff"]) =>
+    fetch(`${API}/api/bim/import/ifc`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ ifc: ifcText, include }),
+    }).then(j<IfcImportResult>),
 
   projects: () => fetch(`${API}/api/projects/`).then(j<ProjectSummary[]>),
   project: (id: string) => fetch(`${API}/api/projects/${id}`).then(j<ProjectFull>),
