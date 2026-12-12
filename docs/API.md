@@ -767,7 +767,10 @@ Sekarang 28 kartu memakai 28 view unik:
 | 24 | `estimation` | Harga: basis harga dengan sumber & tanggal |
 
 Rute baru: `POST /api/survey/boundary` dan `POST /api/terrain/dtm`
-(statistik + kontur berlapis + peta kemiringan).
+(statistik + kontur berlapis + peta kemiringan), plus padanan **GET demo**
+(`/api/survey/demo/boundary`, `/api/terrain/demo/dtm`) agar keduanya dapat
+diverifikasi di produksi — verifikasi produksi hanya bisa GET, dan rute POST
+tanpa padanan GET berarti klaimnya tak pernah benar-benar diuji.
 
 Smoke test produksi (`npm run smoke`) kini memeriksa katalog yang dirender:
 jumlah kartu harus tepat 28 dan jumlah view unik harus 28. Sebelumnya

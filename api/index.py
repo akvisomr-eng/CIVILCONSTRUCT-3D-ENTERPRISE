@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_lib", "engine"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_lib"))
 
+import math
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
@@ -1432,6 +1433,23 @@ def _earthwork(_p, _q, _b, body):
     })
 
 
+@route("GET", "api/survey/demo/boundary")
+def _survey_demo_boundary(_p, q, _b, _body):
+    """Batas lahan contoh — agar rute dapat diverifikasi di produksi tanpa POST."""
+    w = float(q.get("width", ["30"])[0])
+    d = float(q.get("depth", ["24"])[0])
+    poly = [(0.0, 0.0), (w, 0.0), (w, d), (0.0, d)]
+    return 200, clean({
+        **terrain.boundary_area_and_perimeter(poly),
+        "point_count": 4,
+        "z_stats": None,
+        "notes": [
+            "Persegi contoh: luas harus w x d, keliling 2(w+d).",
+            "Koordinat bidang datar lokal; tanpa proyeksi peta.",
+        ],
+    })
+
+
 @route("POST", "api/survey/boundary")
 def _survey_boundary(_p, _q, _b, body):
     """Luas & keliling batas lahan (shoelace) + statistik elevasi titik ukur."""
@@ -1461,6 +1479,36 @@ def _survey_boundary(_p, _q, _b, body):
             "Koordinat diperlakukan sebagai bidang datar lokal; tanpa proyeksi peta.",
             "Luas memakai rumus shoelace pada poligon tertutup.",
         ],
+    })
+
+
+@route("GET", "api/terrain/demo/dtm")
+def _terrain_demo_dtm(_p, q, _b, _body):
+    """DTM contoh (bukit deterministik) — dapat diverifikasi tanpa POST."""
+    n = int(q.get("n", ["7"])[0])
+    dx = float(q.get("dx", ["10"])[0])
+    levels = int(q.get("levels", ["4"])[0])
+    z = [[round(40 + 6 * math.sin(i / 2.6) * math.cos(j / 3.1) + 0.35 * i, 3)
+          for j in range(n)] for i in range(n)]
+    grid = terrain.GridSurface(x0=0.0, y0=0.0, dx=dx, dy=dx,
+                               z=np.array(z, dtype=float))
+    stats = grid.elevation_stats()
+    span = stats["max"] - stats["min"]
+    out = []
+    if span > 0 and 2 <= levels <= 40:
+        for k in range(1, levels + 1):
+            lv = stats["min"] + span * k / (levels + 1)
+            segs = grid.contour(lv)
+            out.append({"level": lv, "count": len(segs),
+                        "segments": [list(sg) for sg in segs]})
+    slope = grid.slope_deg()
+    return 200, clean({
+        "nx": grid.nx, "ny": grid.ny, "dx": grid.dx, "dy": grid.dy,
+        "stats": stats, "levels": out,
+        "slope": {"max_deg": float(slope.max()), "mean_deg": float(slope.mean()),
+                  "grid": slope.tolist()},
+        "notes": ["Demo sintetis: bukit deterministik, bukan survei nyata.",
+                  "Kontur marching squares; kemiringan gradien terpusat."],
     })
 
 

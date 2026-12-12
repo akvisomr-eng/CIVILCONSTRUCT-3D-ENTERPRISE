@@ -239,3 +239,21 @@ def test_dtm_rejects_absurd_level_count(port):
         "levels": 500,
     })
     assert status == 400
+
+
+# ---- rute GET demo (#02, #03) — dapat diverifikasi di produksi --------------
+
+def test_survey_demo_boundary_is_get_verifiable(port):
+    status, body = _get(port, "/api/survey/demo/boundary?width=30&depth=24")
+    assert status == 200
+    assert body["area"] == pytest.approx(720.0, abs=1e-9)
+    assert body["perimeter"] == pytest.approx(108.0, abs=1e-9)
+
+
+def test_dtm_demo_route_returns_contours_without_post(port):
+    status, body = _get(port, "/api/terrain/demo/dtm?n=7&levels=4")
+    assert status == 200
+    assert body["nx"] == 7 and body["ny"] == 7
+    assert len(body["levels"]) == 4
+    assert any(l["count"] > 0 for l in body["levels"])
+    assert body["slope"]["max_deg"] > 0
