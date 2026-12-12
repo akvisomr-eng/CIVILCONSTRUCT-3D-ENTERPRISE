@@ -114,3 +114,125 @@ without re-entering geometry.
 ## Health
 
 `GET /api/health` → `{"status":"ok"}`.
+
+---
+
+## Desain sesuai standar
+
+Semua rute desain menerima JSON dan mengembalikan objek dengan `checks[]`
+(tiap entri: `name`, `clause`, `demand`, `capacity`, `unit`, `ratio`, `ok`),
+`summary` (`ok`, `governing`, `max_ratio`), dan `notes[]` yang menyatakan
+batasan. Field yang tidak dikenal **ditolak 400**, bukan diabaikan — salah
+ketik tidak boleh lolos diam-diam.
+
+Satuan: baja N dan N·mm; beton N dan N·mm; geoteknik kN, m, kPa.
+
+### `POST /api/design/steel`
+SNI 1729:2020 D2 (tarik), E3 (tekan), F2 (lentur), G2 (geser).
+
+```json
+{"Fy":250,"Fu":400,"Ag":5000,"Sx":1e6,"Zx":1.2e6,"Iy":2e7,
+ "ry":50,"r":60,"Lc":3000,"Lb":2000,"Aw":4000,"h":400,"tw":10,
+ "P":200000,"M":50000000,"V":100000}
+```
+
+### `POST /api/design/concrete`
+SNI 2847:2019 22.2 (lentur) dan 22.5 (geser).
+
+```json
+{"fc":30,"fy":420,"b":300,"h":500,"cover":40,"bar_diameter":19,
+ "n_bars":3,"M":100000000,"V":80000,"stirrup_area":157,"stirrup_spacing":150}
+```
+
+Penampang over-reinforced atau transisi mengembalikan `warnings[]` — hasilnya
+tidak disajikan seolah aman.
+
+### `POST /api/design/punching`
+SNI 2847:2019 22.6. `{"fc":30,"d":200,"b1":400,"b2":400,"demand":500000}`
+
+### `POST /api/geotech/bearing`
+Daya dukung Terzaghi. `{"c":10,"phi_deg":30,"gamma":18,"B":2,"Df":1.5,
+"shape":"strip","factor_of_safety":3}`
+
+### `POST /api/geotech/settlement`
+Penurunan elastis. `{"q":200,"B":2,"Es":20000,"nu":0.3,"shape":"square"}`
+
+### `POST /api/geotech/slope`
+Stabilitas lereng tak hingga. `{"beta_deg":30,"phi_deg":35,"c":0,"gamma":18}`
+
+### `POST /api/geotech/lateral`
+Tekanan tanah Rankine. `{"phi_deg":30,"gamma":18,"H":4,"surcharge":10}`
+
+### `POST /api/geotech/pile`
+Kapasitas tiang tunggal. `{"diameter":0.4,"length":10,"skin_friction":30,
+"end_bearing":500}`
+
+Tahanan satuan adalah **input pengguna**, bukan hasil korelasi SPT/CPT.
+
+---
+
+## Hidraulika
+
+Satuan: m, m³/s, m/s. `shape` ∈ `rect`, `trap`, `tri`, `circle`.
+
+- `POST /api/hydraulics/capacity` — `{shape,n,slope,depth,b|z|diameter}`
+- `POST /api/hydraulics/normal-depth` — `{shape,Q,n,slope,...}`
+- `POST /api/hydraulics/critical-depth` — `{shape,Q,...}`
+- `POST /api/hydraulics/culvert` — `{diameter,length,inlet_invert,outlet_invert,headwater}`
+  mengembalikan `Q_inlet`, `Q_outlet`, dan `governing`
+- `POST /api/hydraulics/runoff` — `{C,intensity_mm_h,area_ha}`
+- `POST /api/hydraulics/detention` — `{inflow_peak,outflow_peak,duration_h,shape}`
+- `POST /api/hydraulics/tc` — `{length_km,slope}` → `tc_hours`, `tc_minutes`
+
+---
+
+## BIM
+
+Satuan: mm. Semua rute di bawah melayani model demonstrasi **SINTETIS**
+(`demo_house`, 3 level, 10 dinding, 4 pintu, 10 jendela).
+
+- `GET /api/bim/demo` — entitas ber-atribut (`ifc_class`, `net_area`, `volume`, `openings`)
+- `GET /api/bim/demo/takeoff` — jadwal material per level & per material
+- `GET /api/bim/demo/plan?level=Lantai%201&cut_height=1000` — denah potong
+- `GET /api/bim/demo/section?axis=y&position=4000` — potongan vertikal
+- `GET /api/bim/demo/clash?tolerance=20` — `tembus` vs `berdekatan`; sambungan tidak dilaporkan
+- `GET /api/bim/demo/ifc` — pemetaan kelas IFC4. **Bukan** berkas `.ifc`.
+
+---
+
+## CAD 2D
+
+Satuan: mm, sudut derajat.
+
+- `GET /api/cad2d/demo` — entitas, layer, `bbox`, `total_length`
+- `GET /api/cad2d/demo/plan` — denah contoh + dimensi terukur
+- `POST /api/cad2d/offset` — `{"start":[x,y],"end":[x,y],"distance":20,"side":"left"}`
+- `POST /api/cad2d/fillet` — `{"a1":[...],"a2":[...],"b1":[...],"b2":[...],"radius":20}`
+  mengembalikan `centre`, `tangent_a`, `tangent_b`, `arc`. Garis sejajar
+  mengembalikan `{"ok": false, "reason": ...}`, bukan galat 500.
+- `POST /api/cad2d/trim` — `{"start":[...],"end":[...],"cut_a":[...],"cut_b":null}`
+
+---
+
+## Manajemen proyek perusahaan (EPM)
+
+Identitas dikirim lewat header:
+
+```
+X-User-Id: rina
+X-Organization-Id: org-A
+X-Role: engineer
+```
+
+Peran: `viewer`, `engineer`, `admin`, `owner`. **Deny by default** — izin di
+luar daftar selalu ditolak, dan peran tak dikenal tidak diperlakukan sebagai
+viewer.
+
+- `GET /api/epm/roles` — register peran & izin
+- `GET /api/epm/whoami` — identitas efektif + izin (401 tanpa header sah)
+- `GET /api/epm/audit?limit=100` — jejak audit organisasi (403 tanpa `audit:read`)
+
+Operasi proyek menegakkan izin **sebelum** memeriksa ketersediaan
+penyimpanan: `403`/`401` tidak pernah tertutup `503`. Jejak audit bersifat
+append-only dan **penolakan akses pun dicatat**.
+
