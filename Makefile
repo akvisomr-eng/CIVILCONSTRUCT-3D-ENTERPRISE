@@ -6,7 +6,7 @@ CORE := packages/engineering-core
 API := packages/api
 WEB := packages/web
 
-.PHONY: help install test bench api web build smoke clean
+.PHONY: help install test bench api web build smoke print-check clean
 
 help:
 	@echo "make install   install python + node deps"
@@ -16,6 +16,7 @@ help:
 	@echo "make web       start the Vite dev server on :5173"
 	@echo "make build     build the production web bundle (served by the API on :8000)"
 	@echo "make smoke     headless UI integration test (requires API on :8000)"
+	@echo "make print-check  verify print centre documents (requires API on :8000)"
 	@echo "make clean     remove caches and build output"
 
 install:
@@ -39,6 +40,9 @@ build:
 
 smoke:
 	cd $(WEB) && npm run smoke
+
+print-check:
+	cd $(WEB) && npm run test:print
 
 clean:
 	find . -type d -name __pycache__ -prune -exec rm -rf {} + 2>/dev/null || true
