@@ -731,7 +731,17 @@ alasan, bukan `0`, karena nol terbaca sebagai nilai nyata.
 ## Riwayat versi master harga (#29)
 
 Butuh identitas (`X-User-Id`, `X-Organization-Id`, `X-Role`) dan Supabase
-dengan migrasi `supabase/migrations/0003_price_masters.sql`.
+dengan migrasi `0003_price_masters.sql` — **sudah diterapkan** pada proyek
+produksi (`price_masters_versions`, 9 kolom, RLS aktif).
+
+Jaminan yang dibuktikan pada database produksi, bukan hanya diklaim di kode:
+
+| Aturan | Bukti |
+|---|---|
+| Baris tidak bisa diubah | `UPDATE` → `P0001: price_masters bersifat append-only` |
+| Nomor versi unik per tenant | insert versi 1 kedua → `23505 duplicate key` |
+| Dua tenant boleh punya "versi 1" | `org-prod-uji` dan `org-lain` sama-sama v1 |
+| Isolasi tenant | query `organization_id=eq.<org>` hanya mengembalikan baris org itu |
 
 ### `GET /api/price/versions` · `GET /api/price/versions/{version}`
 
@@ -767,12 +777,18 @@ didaftarkan lebih dulu; bila urutannya terbalik, `/versions/diff` dibalas
 tidak pernah tercapai. Tes `test_static_routes_win_over_parameterised`
 mengunci ini.
 
+**Penanda build.** `GET /api/health` melaporkan `build.commit`,
+`build.routes`, dan `build.has_price_versions`. Tanpa ini, memastikan
+deployment memuat kode terbaru hanya bisa ditebak — rute ber-identitas tidak
+dapat diperiksa dengan GET biasa.
+
 **Urutan validasi juga bagian dari kontrak.** Parameter yang salah adalah
 kesalahan pengguna (400), bukan konfigurasi server (503). Karena itu masukan
 divalidasi *sebelum* memeriksa ketersediaan penyimpanan.
 
 **Pemisahan tugas.** `harga:read` diberikan ke semua peran; `harga:write`
-hanya `admin`/`owner`. Engineer menyusun RAB dari harga dasar — bila ia juga
+hanya `admin`/`owner`; penolakan dibalas **403** (lihat `_authorize`, bukan
+`rbac.require` langsung yang membuat `Forbidden` lolos sebagai 500). Engineer menyusun RAB dari harga dasar — bila ia juga
 boleh mengubahnya, ia dapat menaikkan harga lalu menyetujui RAB-nya sendiri.
 
 **Append-only ditegakkan basis data.** Trigger `price_masters_forbid_update`
