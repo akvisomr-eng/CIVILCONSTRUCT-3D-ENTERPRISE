@@ -13,7 +13,7 @@ klaim keberhasilan.
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
 | Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_BNgkkqre6TYqA7vDThANo9PsFcGh` (commit `ef81094`), `READY` + `PROMOTED`, alias diberikan |
-| API di Vercel | **Aktif, terverifikasi di produksi** | `api/index.py`, runtime Python, 18 rute; benchmark 7/7 lulus di produksi, 17 penampang, 7 standar |
+| API di Vercel | **Aktif, terverifikasi di produksi** | `api/index.py`, runtime Python, 18 rute; benchmark 7/7 lulus di produksi, 17 penampang, 7 standar; GET/HEAD/POST/PUT/DELETE/OPTIONS dilayani |
 | API ↔ Supabase | **Terbukti hidup** | `/api/health` melaporkan `storage.status: ok`; function Vercel benar-benar membaca tabel `projects` (lihat §13) |
 
 ---
@@ -234,12 +234,11 @@ git status --short
   nyata.
 - Optimasi ukuran bundle — **selesai**, lihat §11.
 - Pin versi Python — **selesai**, lihat §12.
-- Cache header pada fungsi API — **kode selesai, verifikasi belum tuntas.**
-  Handler dan `vercel.json` kini sepakat mengirim
-  `no-store, no-cache, max-age=0, must-revalidate`, tetapi URL polos
-  `/api/projects` masih menyajikan data terhapus. Tidak dapat dipisahkan dari
-  sandbox apakah ini cache edge atau cache alat uji. Butuh `curl -I` di luar
-  sandbox; lihat §13.
+- ~~Cache header pada fungsi API.~~ **SELESAI.** `X-Vercel-Cache: MISS` dan
+  `Age: 0` membuktikan edge tidak pernah menyimpan salinan; data basi berasal
+  dari alat pengujian. Lihat koreksi di §13.
+- ~~Metode HEAD dibalas 501.~~ **SELESAI.** `do_HEAD` ditambahkan; diuji lewat
+  HTTP sungguhan di `tests/test_api_http.py`. Lihat §13.
 - Pemindahan region function ke `sin1` (keputusan produk, belum diambil).
 
 ## 10. Perbaikan register standar (selesai)
@@ -397,72 +396,96 @@ Setelah satu baris uji dihapus dari tabel `projects`, `/api/health` **masih**
 melaporkan `probe_rows: 1`. Dengan parameter pembeda (`?cb=991`) angkanya
 berubah menjadi `probe_rows: 0`.
 
-Penyebabnya: `Cache-Control: no-store` dideklarasikan di `vercel.json` pada
-aturan `headers` untuk `source: /api/(.*)`, tetapi aturan itu **tidak sampai ke
-fungsi Python** — respons dari serverless function di-cache di edge. Akibatnya
-data proyek pengguna bisa tampil basi (proyek yang baru dihapus masih muncul,
-proyek baru tidak muncul) selama jendela cache.
+Mula-mula saya menyimpulkan edge Vercel menyajikan salinan lama. **Itu salah**
+— lihat koreksi di bawah ("Koreksi diagnosis cache"). Yang benar: gejala basi
+itu berasal dari alat pengujian yang menyimpan hasil per URL, sedangkan
+produksi selalu segar.
 
-Perbaikan: header dikirim oleh handler itu sendiri di `api/index.py`:
+Namun pemeriksaan itu tetap membuahkan dua hal berguna:
+
+1. `Cache-Control` ternyata **hanya** dideklarasikan di `vercel.json` pada
+   aturan `headers` untuk `source: /api/(.*)`, tidak dikirim oleh fungsi.
+   Nilai itu memang sampai ke klien, tetapi bergantung pada satu lapisan
+   konfigurasi saja. Kini handler mengirimnya sendiri sehingga kontraknya
+   terlihat dan dapat diuji.
+2. Penyelidikan header inilah yang mengungkap bug `501 Not Implemented` pada
+   metode HEAD (§ di bawah).
+
+Perbaikan di handler:
 
 ```python
-self.send_header("Cache-Control", "no-store, max-age=0")
+self.send_header("Cache-Control", "no-store, no-cache, max-age=0, must-revalidate")
 ```
 
 Tidak lagi bergantung pada konfigurasi platform. Diuji lokal dengan memeriksa
 header yang benar-benar terkirim (`_json` dipanggil dengan mock), dan akan
 diverifikasi ulang di produksi setelah deploy.
 
-### Status akhir masalah cache: sebagian terselesaikan, satu bagian belum
+### Koreksi diagnosis cache: bukan edge Vercel
 
-Perlu dinyatakan jujur, karena ini belum tuntas sepenuhnya.
+Kesimpulan sebelumnya salah, dan koreksinya perlu dicatat agar tidak diulang.
 
-**Yang sudah benar.** Handler kini mengirim
-`Cache-Control: no-store, no-cache, max-age=0, must-revalidate` pada setiap
-respons, dan `vercel.json` mendeklarasikan nilai yang sama. Keduanya dijaga
-`tests/test_api_headers.py` (5 tes) agar tidak menyimpang. Deployment
-`dpl_BNgkkqre6TYqA7vDThANo9PsFcGh` (commit `ef81094`) sudah membawa header itu.
+**Gejala.** `GET /api/projects` pada URL polos mengembalikan proyek yang sudah
+dihapus dari Supabase, sementara URL yang sama dengan query string apa pun
+mengembalikan `[]`. Saya sempat menyimpulkan edge Vercel menyajikan salinan lama.
 
-**Yang masih terbukti.** `GET /api/projects` pada URL **polos** masih
-mengembalikan proyek yang sudah dihapus dari Supabase, sementara:
+**Pemeriksaan penentu.** `curl -I` dari luar sandbox (metode HEAD) memberi:
 
-| Permintaan | Hasil | Tafsir |
-|---|---|---|
-| `/api/projects` | proyek terhapus muncul | salinan basi disajikan |
-| `/api/projects?` (query kosong) | `[]` | benar |
-| `/api/projects?fresh=1` | `[]` | benar |
-
-Artinya penyajian basi **bergantung pada URL**, bukan pada isi data: hanya URL
-tanpa query string yang terkena.
-
-**Yang belum dapat dipastikan dari sandbox.** Saya tidak bisa memisahkan dua
-kemungkinan ini tanpa informasi header respons:
-
-1. edge Vercel masih memegang salinan `200` lama dan menyajikannya hanya pada
-   URL kanonik;
-2. alat pengambil halaman yang saya pakai menyimpan sendiri hasil URL polos,
-   sementara URL dengan query dianggap kunci berbeda.
-
-Keduanya menghasilkan gejala yang sama persis dari sini, dan `fetch_page`
-tidak memberi header respons, jadi tidak ada cara membedakannya lewat alat ini.
-Egress sandbox ke `*.vercel.app` diblokir sehingga `curl -I` tidak mungkin.
-
-**Dampak nyata.** Kalau (1) yang benar, pengguna bisa melihat daftar proyek
-basi di aplikasi pada permintaan pertama setelah perubahan data. Kalau (2),
-produksi sebenarnya sudah benar dan gejalanya artefak pengujian.
-
-**Cara memastikan (butuh satu langkah di luar sandbox):**
-
-```bash
-curl -sSI https://civilconstruct-3d-enterprise.vercel.app/api/projects
-# periksa: x-vercel-cache: HIT|MISS|STALE, dan age:
-# Bila HIT dengan age besar -> kemungkinan (1) benar.
+```
+HTTP/1.1 501 Not Implemented
+Age: 0
+Cache-Control: no-store, no-cache, max-age=0, must-revalidate
+X-Vercel-Cache: MISS
+X-Vercel-Id: sin1::iad1::…
 ```
 
-Bila ternyata (1), penyelesaiannya bukan di kode aplikasi melainkan di lapisan
-platform: purge cache deployment di dasbor Vercel, atau berhenti memakai rute
-GET tanpa query untuk data yang berubah (misalnya menambahkan parameter versi
-skema pada setiap permintaan daftar proyek).
+Dua bacaan sekaligus:
+
+1. **`X-Vercel-Cache: MISS` + `Age: 0`** → edge Vercel **tidak** menyimpan
+   salinan. Diagnosis "edge cache" **salah**. Gejala basi berasal dari alat
+   pengujian yang menyimpan hasil per URL; URL dengan query dianggap kunci
+   berbeda sehingga tampak benar. Produksi sendiri selalu menyajikan data segar.
+2. **`Cache-Control: no-store, no-cache, max-age=0, must-revalidate`** muncul
+   di respons produksi → perbaikan header dari §13 memang **sudah live**.
+
+**Bug nyata yang justru ditemukan: `501 Not Implemented`.**
+
+Saat itu handler **tidak punya `do_HEAD`**. `BaseHTTPRequestHandler` membalas
+501 untuk metode yang tidak punya `do_*`, lengkap dengan body **HTML**, bukan
+JSON. Dampaknya bukan kosmetik:
+
+- health check uptime dan monitoring lazim memakai HEAD;
+- `curl -I` adalah satu-satunya cara memeriksa `X-Vercel-Cache` dan `Age`;
+- selama 501, penyelidikan masalah cache jadi menebak, dan justru itu yang
+  membuat saya salah diagnosis di atas.
+
+**Perbaikan.**
+
+```python
+def do_HEAD(self):
+    self._head_only = True
+    self._dispatch("GET")
+```
+
+`_json` mengirim seluruh header (termasuk `Content-Length`) tetapi tidak
+menulis body saat `_head_only`, sesuai RFC 9110. `HEAD` juga ditambahkan ke
+`Access-Control-Allow-Methods`.
+
+**Pengaman.** `tests/test_api_http.py` menjalankan handler lewat
+`http.server` di port acak dan mengirim permintaan HTTP **sungguhan** — bukan
+memanggil method langsung, karena yang menentukan hasil adalah lapisan
+protokol. Tujuh tes menutup: HEAD tidak 501, HEAD tanpa body, `Content-Length`
+sama dengan GET, tipe konten JSON (bukan HTML), `Cache-Control` terbaca lewat
+HEAD, rute tak dikenal tetap 404 JSON, dan CORS mengiklankan HEAD.
+
+Tes ini diverifikasi **gagal** dengan pesan `501 Unsupported method ('HEAD')`
+saat `do_HEAD` dihapus sementara, lalu hijau lagi setelah dipulihkan — jadi ia
+benar-benar menjaga regresi ini.
+
+**Pelajaran yang dicatat.** Sebelum menyimpulkan "cache platform", periksa
+`X-Vercel-Cache` dan `Age`. Tanpa header respons, dua penyebab berbeda
+(cache edge dan cache alat uji) menghasilkan gejala identik, dan saya sempat
+memilih yang salah.
 
 ### Pengaman cermin mesin
 

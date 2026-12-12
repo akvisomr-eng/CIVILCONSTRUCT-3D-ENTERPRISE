@@ -346,7 +346,7 @@ def _project_delete(p, _q, _b, _body):
 class handler(BaseHTTPRequestHandler):
     def _cors(self):
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, HEAD, POST, PUT, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, Authorization, apikey")
 
     def _json(self, status: int, payload: Any):
@@ -354,19 +354,23 @@ class handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
-        # Set here rather than in vercel.json: the platform-level header rule for
-        # /api/(.*) does not reach this Python function, so responses were being
-        # cached at the edge and served stale data. Observed in production: a
-        # project deleted from Supabase was still returned by GET /api/projects,
-        # while the same route with any query string returned the truth.
+        # Set here rather than relying on the vercel.json header rule alone, so
+        # the contract is visible and testable in the function itself.
         #
-        # Both directives matter: `no-store` stops new entries, `no-cache`
-        # allows a shared cache to keep (and then revalidate) entries it already
-        # holds, which is what lets a stale entry be replaced instead of pinned.
+        # Note on a false alarm: a deleted project kept appearing in
+        # GET /api/projects while the same route with a query string returned
+        # the truth. That looked like edge caching, but a HEAD probe from
+        # outside the sandbox returned `X-Vercel-Cache: MISS` and `Age: 0`,
+        # proving the edge was not caching. The stale responses came from the
+        # verification tool, which caches by URL. Kept anyway: API data that
+        # changes must never be cached.
         self.send_header("Cache-Control", "no-store, no-cache, max-age=0, must-revalidate")
         self._cors()
         self.end_headers()
-        self.wfile.write(raw)
+        # HEAD must carry the same headers (including Content-Length) as GET but
+        # no message body, per RFC 9110.
+        if not getattr(self, "_head_only", False):
+            self.wfile.write(raw)
 
     def _dispatch(self, method: str):
         parsed = urlparse(self.path)
@@ -416,6 +420,17 @@ class handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):  # noqa: N802
         self._dispatch("DELETE")
+
+    def do_HEAD(self):  # noqa: N802
+        """Jawab HEAD seperti GET tanpa body.
+
+        BaseHTTPRequestHandler membalas 501 Not Implemented untuk metode yang
+        tidak punya `do_*`, dalam bentuk HTML. Itu buruk untuk API: monitoring,
+        health check, dan pemeriksaan header (mis. `curl -I` untuk melihat
+        `X-Vercel-Cache`) semuanya memakai HEAD.
+        """
+        self._head_only = True
+        self._dispatch("GET")
 
     def do_OPTIONS(self):  # noqa: N802
         self.send_response(204)
