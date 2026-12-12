@@ -17,7 +17,7 @@ collection of screens. This table is the honest status.
 
 | Area | Status | Evidence |
 |---|---|---|
-| 2D/3D frame & truss solver (direct stiffness) | **Implemented & validated** | `cengine/structural/solver.py`, 6/6 closed-form benchmarks |
+| 2D/3D frame & truss solver (direct stiffness) | **Implemented & validated** | `cengine/structural/solver.py`, 7/7 closed-form benchmarks |
 | Consistent-mass modal analysis | **Implemented & validated** | SS beam f₁ = 39.0889 Hz vs 39.0888 Hz analytical |
 | Section property engine (17 steel profiles + custom) | **Implemented** | `cengine/sections.py`, `/api/sections/*` |
 | Terrain grid, cut/fill (averaging method), contours | **Implemented** | `cengine/terrain.py`, `/api/terrain/*` |
@@ -77,8 +77,8 @@ version bump.
 ```bash
 cd packages/engineering-core
 python3 -m pip install numpy scipy pytest
-python3 -m pytest -q                       # 11 tests
-python3 -m cengine.structural.benchmark    # 6/6 analytical benchmarks
+python3 -m pytest -q                       # 13 tests
+python3 -m cengine.structural.benchmark    # 7/7 analytical benchmarks
 ```
 
 ### 2. API + workstation (single port)
@@ -126,8 +126,14 @@ The solver is checked against **closed-form analytical solutions** on every run
 | Simply supported, central load | PL³/48EI | PASS |
 | Simply supported, UDL | 5wL⁴/384EI | PASS |
 | Triangular pin-jointed truss | statics | PASS (3605.55 N) |
-| 3D cantilever | PL³/3EI | PASS |
+| 3D cantilever, strong axis | PL³/3EI | PASS |
+| 3D cantilever, weak axis (I_y coupling) | PL³/3EI_y | PASS |
 | Simply supported, modal | fundamental frequency | PASS (39.0889 vs 39.0888 Hz) |
+
+The 3D element is additionally asserted to be symmetric positive semi-definite
+with **exactly six rigid-body zero eigenvalues** (`tests/test_solver.py`), and a
+full 162-DOF braced space frame is regression-tested for stability and global
+equilibrium.
 
 Every displayed result is labelled with one of these classes:
 
@@ -157,9 +163,10 @@ the same header so a report can never be detached from its assumptions.
 `GET /api/demo/` returns 7 demonstration projects; every one is flagged
 `"synthetic": true` in the API and badged **SYNTHETIC** in the UI:
 
-two-storey RC house · three-storey commercial · industrial steel warehouse ·
-multi-span bridge · retaining wall on sloped terrain · road & drainage earthwork ·
-large industrial facility.
+two-storey RC house (2 bays) · three-storey commercial (3 bays) ·
+industrial steel warehouse (3-bay portal) · multi-span bridge (4 spans) ·
+retaining wall on sloped terrain · road & drainage earthwork ·
+large industrial facility (5 bays) · **3D steel space frame (2×2 bays, 162 DOF)**.
 
 They are illustrative only and must never be used for construction.
 
@@ -178,7 +185,7 @@ They are illustrative only and must never be used for construction.
 
 ## Roadmap (in order)
 
-1. ~~Engineering core + API + 3D viewport~~ ✅
+1. ~~Engineering core + API + 3D viewport + validated 2D/3D solver~~ ✅
 2. Parametric CAD/geometry kernel, survey import, contour/profile views
 3. BIM objects, levels/grids, plan & section extraction
 4. Steel & RC design checks against configured standards
