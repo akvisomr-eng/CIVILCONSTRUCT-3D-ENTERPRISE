@@ -12,7 +12,7 @@ klaim keberhasilan.
 |---|---|---|
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
-| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_Ew3vuJZpNaGCz3ooveViE4YyACCc` (commit `f9bc1d4`), `READY` + `PROMOTED`, alias diberikan |
+| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_DekA3rEEMu7rv6PTrfwduYXQgmey` (commit `9a61bd2`), `READY` + `PROMOTED`, alias diberikan |
 | API di Vercel | **Terpasang, diuji lokal** | `api/index.py`, runtime Python, 18 rute, mesin `cengine` ikut dibundel |
 | API ↔ Supabase | **Belum diverifikasi end-to-end** | Callback PostgREST belum pernah dijalankan dari function Vercel (lihat §6) |
 
@@ -23,7 +23,7 @@ klaim keberhasilan.
 | Tujuan | URL |
 |---|---|
 | Aplikasi (production) | `https://civilconstruct-3d-enterprise.vercel.app` |
-| URL deployment aktif | `https://civilconstruct-3d-enterprise-ihqnksmei-akvisio-autohost.vercel.app` |
+| URL deployment aktif | `https://civilconstruct-3d-enterprise-f60wihrtd-akvisio-autohost.vercel.app` |
 | Alias branch | `https://civilconstruct-3d-enterprise-git-arena-dabf9f-akvisio-autohost.vercel.app` |
 | API health | `https://civilconstruct-3d-enterprise.vercel.app/api/health` |
 | Supabase REST | `https://wvncqscywrhjznxbrxdj.supabase.co/rest/v1/` |
@@ -340,5 +340,5 @@ berisi `3.12` — diletakkan di `api/` (samping `api/index.py` dan
 terhadap direktori fungsi root, bukan root repo. File `/.python-version` di root
 repo tetap dipertahankan untuk tooling lokal.
 
-Diverifikasi lewat log build deployment berikutnya: peringatan hilang dan
-tertulis `Using python version: 3.12 (pinned)`.
+Diverifikasi lewat log build `dpl_DekA3rEEMu7rv6PTrfwduYXQgmey`: peringatan
+hilang dan tertulis `Using Python 3.12 from api/.python-version`.
