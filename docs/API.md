@@ -667,6 +667,9 @@ memberi 44,4 m sedangkan tabel AASHTO 50 m; jarak yang lebih pendek dari standar
 berarti tidak aman, jadi yang dipakai selalu nilai terbesar. Response menyatakan
 `governed_by` dan kedua nilai mentahnya.
 
+`K` bernilai `null` bila panjang lengkung nol karena kelandaian sudah memenuhi
+jarak pandang — `K = 0` akan terbaca sebagai lengkung yang sangat tajam.
+
 **Lengkung vertikal tidak pernah negatif.** Rumus `L = 2S − 658/A` pada `S > L`
 dapat menghasilkan angka negatif; artinya kelandaian itu sendiri sudah memenuhi
 jarak pandang. Panjang dilaporkan `0` dengan `satisfied_by_grades: true` — bukan

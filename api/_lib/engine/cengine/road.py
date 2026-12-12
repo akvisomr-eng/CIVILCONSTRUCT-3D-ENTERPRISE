@@ -298,7 +298,10 @@ def vertical_curve(g1_pct: float, g2_pct: float, ssd: float,
 
     governed_by_grades = length_sight <= 0
     length = max(0.0, length_sight)
-    K = length / A if A else float("inf")
+    # K = L/A hanya bermakna bila ada lengkung; panjang nol karena kelandaian
+    # sudah memenuhi jarak pandang BUKAN berarti K = 0 (itu akan menyesatkan
+    # pembaca menjadi "lengkung sangat tajam").
+    K = (length / A) if (A and not governed_by_grades) else None
 
     return {
         "type": curve_type, "A": A, "ssd": ssd, "K": K,

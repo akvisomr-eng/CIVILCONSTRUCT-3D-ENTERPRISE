@@ -223,3 +223,16 @@ def test_ssd_floor_is_reported_not_hidden():
     assert s["ssd"] == pytest.approx(50.0, abs=0.1)
     assert s["governed_by"] == "tabel AASHTO"
     assert s["ssd_computed"] < s["ssd_table"]
+
+
+def test_vertical_K_is_null_when_no_curve_needed():
+    """K = 0 akan terbaca sebagai lengkung sangat tajam; harus None."""
+    v = road.vertical_curve(2, -1, 45)
+    assert v["satisfied_by_grades"] is True
+    assert v["K"] is None
+
+
+def test_vertical_K_present_when_curve_exists():
+    v = road.vertical_curve(3, -2, 137)
+    assert v["satisfied_by_grades"] is False
+    assert v["K"] == pytest.approx(v["length"] / v["A"])

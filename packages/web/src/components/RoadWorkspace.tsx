@@ -56,7 +56,7 @@ export default function RoadWorkspace({ log }: Props) {
       if (r.vertical) {
         log("info", r.vertical.satisfied_by_grades
           ? `Lengkung vertikal A=${r.vertical.A}%: kelandaian sudah memenuhi jarak pandang (L=0).`
-          : `Lengkung vertikal ${r.vertical.type} A=${r.vertical.A}%: L=${r.vertical.length.toFixed(1)} m, K=${r.vertical.K.toFixed(1)} m/%.`);
+          : `Lengkung vertikal ${r.vertical.type} A=${r.vertical.A}%: L=${r.vertical.length.toFixed(1)} m, K=${r.vertical.K === null ? "—" : r.vertical.K.toFixed(1)} m/%.`);
       }
       const bad = r.checks.filter((c) => !c.ok);
       if (bad.length) log("warn", `Pemeriksaan GAGAL: ${bad.map((c) => c.name).join(", ")}.`);
@@ -200,7 +200,10 @@ export default function RoadWorkspace({ log }: Props) {
                     Panjang untuk kenyamanan ditetapkan perencana.
                   </span>
                 ) : (
-                  <span className="mono">L = {align.vertical.length.toFixed(1)} m, K = {align.vertical.K.toFixed(1)} m/%</span>
+                  <span className="mono">
+                    L = {align.vertical.length.toFixed(1)} m, K ={" "}
+                    {align.vertical.K === null ? "— (tidak ada lengkung)" : `${align.vertical.K.toFixed(1)} m/%`}
+                  </span>
                 )}
               </div>
             )}

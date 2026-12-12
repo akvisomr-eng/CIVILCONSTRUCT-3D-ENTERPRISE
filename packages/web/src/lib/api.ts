@@ -445,7 +445,7 @@ export interface RoadAlignment {
   min_radius: { radius_min: number; friction: number };
   sight_distance: { ssd: number; ssd_computed: number; ssd_table: number; governed_by: string };
   vertical: {
-    type: string; A: number; K: number; length: number;
+    type: string; A: number; K: number | null; length: number;
     satisfied_by_grades: boolean; length_raw: number; equation: string; note: string;
   } | null;
   checks: RoadCheck[];
