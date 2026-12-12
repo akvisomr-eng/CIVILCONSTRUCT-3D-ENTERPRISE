@@ -338,6 +338,21 @@ def _geotech_slope(_p, _q, _b, body):
     return 200, res
 
 
+@route("GET", "api/geotech/demo/pile-group")
+def _geotech_pile_group_demo(_p, q, _b, _body):
+    """Grup tiang contoh 2x2 — dipakai untuk memverifikasi rute tanpa POST."""
+    return 200, clean(geotech.pile_group_capacity(
+        diameter=float(q.get("diameter", ["0.4"])[0]),
+        length=float(q.get("length", ["12"])[0]),
+        skin_friction=float(q.get("skin_friction", ["30"])[0]),
+        end_bearing=float(q.get("end_bearing", ["2000"])[0]),
+        n_rows=int(q.get("n_rows", ["2"])[0]),
+        n_cols=int(q.get("n_cols", ["2"])[0]),
+        spacing=float(q.get("spacing", ["1.2"])[0]),
+        demand=float(q.get("demand", ["1500"])[0]),
+    ))
+
+
 @route("POST", "api/geotech/pile-group")
 def _geotech_pile_group(_p, _q, _b, body):
     """Kapasitas grup tiang: efisiensi Converse-Labarre vs keruntuhan blok."""

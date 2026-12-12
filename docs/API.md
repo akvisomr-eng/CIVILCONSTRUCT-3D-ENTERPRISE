@@ -653,7 +653,7 @@ Seluruh 28 workspace kini punya layar. Prinsip yang dipakai konsisten:
 | #9 Baja | Pilih profil → D2/E3/F2/G2 | `POST /api/design/steel`, `GET /api/sections/library` |
 | #10 Beton | Balok tulangan tunggal + geser | `POST /api/design/concrete` |
 | #11 Geoteknik | Daya dukung Terzaghi | `POST /api/geotech/bearing` |
-| #12 Pondasi | Telapak, tiang tunggal, grup tiang | `POST /api/geotech/bearing`, `/pile`, `/pile-group` |
+| #12 Pondasi | Telapak, tiang tunggal, grup tiang | `POST /api/geotech/bearing`, `/pile`, `/pile-group`; demo `GET /api/geotech/demo/pile-group` |
 | #14 Gempa | Spektrum, geser dasar, partisipasi modal | `GET /api/seismic/spectrum`, `POST /api/seismic/base-shear-static`, `GET /api/seismic/demo/modal` |
 | #17 Hidraulik | Kapasitas Manning (rect/trap/circle) | `POST /api/hydraulics/capacity` |
 | #18 Fabrikasi | BBS + pemetaan potong stok | `GET /api/fabrication/demo/bbs`, `POST /api/fabrication/cut` |

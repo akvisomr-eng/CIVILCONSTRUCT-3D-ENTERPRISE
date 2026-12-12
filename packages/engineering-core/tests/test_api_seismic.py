@@ -151,3 +151,12 @@ def test_pile_group_route_rejects_tight_spacing_with_reason(port):
     assert status == 400
     # Alasan harus menyebut sebabnya, bukan sekadar "galat".
     assert "2,5" in json.dumps(body, ensure_ascii=False)
+
+
+def test_pile_group_demo_is_get_verifiable(port):
+    """Rute GET demo memungkinkan verifikasi produksi tanpa POST."""
+    status, body = _get(port, "/api/geotech/demo/pile-group?n_rows=3&n_cols=3&spacing=1.5")
+    assert status == 200
+    assert body["n_pile"] == 9
+    assert 0 < body["efficiency"] < 1
+    assert body["summary"]["count"] == 1
