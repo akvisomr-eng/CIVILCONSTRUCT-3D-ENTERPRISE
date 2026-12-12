@@ -257,3 +257,38 @@ def test_dtm_demo_route_returns_contours_without_post(port):
     assert len(body["levels"]) == 4
     assert any(l["count"] > 0 for l in body["levels"])
     assert body["slope"]["max_deg"] > 0
+
+
+# ---- rute jalan (#16) ------------------------------------------------------
+
+def test_road_demo_alignment_route(port):
+    status, body = _get(port, "/api/road/demo/alignment?speed_kmh=60&radius=300")
+    assert status == 200
+    assert body["horizontal"]["total_length"] == pytest.approx(350.0)
+    assert body["horizontal"]["curves"][0]["deflection_deg"] == pytest.approx(90.0)
+    assert body["sight_distance"]["ssd"] == pytest.approx(85.0, abs=0.1)
+    assert body["min_radius"]["radius_min"] == pytest.approx(113.4, abs=0.2)
+    assert body["vertical"]["A"] == pytest.approx(3.0)
+    assert len(body["checks"]) == 2
+
+
+def test_road_horizontal_post_scs(port):
+    status, body = _post(port, "/api/road/horizontal", {
+        "radius": 200, "delta_deg": 45, "speed_kmh": 80, "curve_type": "scs"})
+    assert status == 200
+    assert body["type"] == "scs"
+    assert body["spiral_length"] > 0
+    assert body["summary"]["ok"] in (True, False)
+
+
+def test_road_vertical_never_negative(port):
+    status, body = _post(port, "/api/road/vertical", {
+        "g1_pct": 2, "g2_pct": -1, "speed_kmh": 60})
+    assert status == 200
+    assert body["vertical"]["length"] >= 0.0
+
+
+def test_road_alignment_rejects_bad_points(port):
+    status, body = _post(port, "/api/road/alignment", {
+        "points": "0,0; 0,0", "radius": 300, "speed_kmh": 60})
+    assert status == 400

@@ -25,9 +25,10 @@ import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
 from cengine import (ar, bim, cad2d, concrete, copilot, cost, demo_projects, dxf, fabrication,  # noqa: E402
-                     epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, schedule4d, seismic,
-                     sections, standards, steel, terrain, twin)
+                     epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, road,
+                     schedule4d, seismic, sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
+from cengine.steel import checks_summary  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
 
@@ -375,6 +376,87 @@ def _geotech_lateral(_p, _q, _b, body):
     """Tekanan tanah lateral Rankine."""
     res = _design_result(geotech.lateral_earth_pressure, body, ["phi_deg", "gamma", "H"])
     return 200, res
+
+
+# ---- jalan & raya (alinyemen) ----
+
+@route("POST", "api/road/horizontal")
+def _road_horizontal(_p, _q, _b, body):
+    """Tikungan horizontal: busur sederhana, SCS, dan superelevasi."""
+    _design_body(body, ["radius", "delta_deg", "speed_kmh"])
+    kind = (body.get("curve_type") or "simple").lower()
+    try:
+        return 200, clean(_road_horizontal_payload(body, kind))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, f"Tikungan tidak valid: {e}")
+
+
+def _road_horizontal_payload(body, kind):
+    if kind in ("scs", "spiral"):
+        res = road.horizontal_curve_scs(
+            radius=float(body["radius"]), delta_deg=float(body["delta_deg"]),
+            speed_kmh=float(body["speed_kmh"]),
+            e_max=float(body.get("e_max", 0.08)))
+    else:
+        res = road.horizontal_curve_simple(
+            radius=float(body["radius"]), delta_deg=float(body["delta_deg"]))
+    res["superelevation"] = road.required_superelevation(
+        float(body["radius"]), float(body["speed_kmh"]),
+        float(body.get("e_max", 0.08)))
+    res["min_radius"] = road.min_radius(
+        float(body["speed_kmh"]), float(body.get("e_max", 0.08)))
+    checks = road.road_checks(res, float(body["speed_kmh"]),
+                              float(body.get("e_max", 0.08)))
+    res["checks"] = [c.as_dict() for c in checks]
+    res["summary"] = checks_summary(checks)
+    return res
+
+
+@route("POST", "api/road/vertical")
+def _road_vertical(_p, _q, _b, body):
+    """Lengkung vertikal dari jarak pandang henti (AASHTO)."""
+    _design_body(body, ["g1_pct", "g2_pct", "speed_kmh"])
+    try:
+        speed = float(body["speed_kmh"])
+        grade = float(body.get("grade_ref_pct", 0.0))
+        ssd = road.stopping_sight_distance(speed, grade)
+        s_use = float(body.get("ssd", ssd["ssd"]))
+        vert = road.vertical_curve(float(body["g1_pct"]), float(body["g2_pct"]),
+                                   s_use, body.get("curve_type"))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, f"Lengkung vertikal tidak valid: {e}")
+    return 200, clean({"sight_distance": ssd, "vertical": vert})
+
+
+@route("POST", "api/road/alignment")
+def _road_alignment(_p, _q, _b, body):
+    """Alinyemen lengkap dari koordinat titik + kelayakan tikungan."""
+    _design_body(body, ["points", "radius", "speed_kmh"])
+    try:
+        res = road.alignment_bundle(
+            points_csv=str(body["points"]),
+            radius=float(body["radius"]),
+            speed_kmh=float(body["speed_kmh"]),
+            e_max=float(body.get("e_max", 0.08)),
+            g1_pct=None if body.get("g1_pct") is None else float(body["g1_pct"]),
+            g2_pct=None if body.get("g2_pct") is None else float(body["g2_pct"]),
+        )
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, f"Alinyemen tidak valid: {e}")
+    return 200, clean(res)
+
+
+@route("GET", "api/road/demo/alignment")
+def _road_demo_alignment(_p, q, _b, _body):
+    """Alinyemen contoh 3 titik — dapat diverifikasi produksi tanpa POST."""
+    speed = float(q.get("speed_kmh", ["60"])[0])
+    radius = float(q.get("radius", ["300"])[0])
+    return 200, clean(road.alignment_bundle(
+        points_csv=q.get("points", ["0,0; 200,0; 200,150"])[0],
+        radius=radius, speed_kmh=speed,
+        g1_pct=float(q.get("g1_pct", ["2"])[0]),
+        g2_pct=float(q.get("g2_pct", ["-1"])[0]),
+    ))
 
 
 # ---- hidraulika ----

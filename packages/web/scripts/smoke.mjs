@@ -287,6 +287,30 @@ await sleep(400);
 check("BIM schedule table has real rows", /Jadwal Elemen Struktur/.test(text()) && doc.querySelectorAll(".sheet table tbody tr").length > 5);
 check("BIM schedule states derived from structural model", /diturunkan dari model struktur/.test(text()));
 
+console.log("\n[12] Jalan & Raya (#16) — alinyemen");
+
+// Regresi: layar #16 dulu hanya punya pekerjaan tanah koridor, padahal judulnya
+// "Rekayasa Jalan & Raya". Panel alinyemen harus benar-benar ter-render, bukan
+// hanya ada di sumber. Klik lewat tombol "Buka layar" kartu #16 seperti pengguna.
+{
+  const catalogBtn = [...doc.querySelectorAll("button")].find((b) => /Ruang Kerja/.test(b.textContent));
+  if (catalogBtn) { catalogBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(400); }
+  const roadCard = [...doc.querySelectorAll("[data-workspace]")].find((c) => c.getAttribute("data-workspace") === "road");
+  check("kartu #16 ada di katalog", !!roadCard);
+  const openBtn = roadCard && [...roadCard.querySelectorAll("button")].find((b) => /Buka layar/i.test(b.textContent));
+  if (openBtn) { openBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(600); }
+  const t = text();
+  check("layar #16 terbuka (judul + alinyemen)", /Rekayasa Jalan & Raya/.test(t) && /Alinyemen — tikungan/.test(t));
+  check("input alinyemen tersedia", !!doc.querySelector('[aria-label="Titik alinyemen"]')
+    && !!doc.querySelector('[aria-label="Radius tikungan"]')
+    && !!doc.querySelector('[aria-label="Kecepatan rencana"]'));
+  check("tombol hitung alinyemen ada", [...doc.querySelectorAll("button")].some((b) => /Hitung alinyemen/i.test(b.textContent)));
+  check("pekerjaan tanah koridor masih ada di layar yang sama", /Hitung pekerjaan tanah/.test(t));
+  // Dicari bertahap, bukan satu regex panjang: pada textContent gabungan
+  // yang sangat panjang, regex multi-kata bisa gagal walau teksnya ada.
+  check("batas modul dinyatakan", /Batas modul/.test(t) && /lapis perkerasan/.test(t) && /tebal struktur jalan/.test(t));
+}
+
 if (errors.length) {
   console.log("\nRuntime errors captured:");
   errors.slice(0, 12).forEach((e) => console.log("  ! " + e));

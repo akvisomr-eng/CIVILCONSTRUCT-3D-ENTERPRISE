@@ -7,7 +7,7 @@
  * BELUM ada — dan layar menyatakan itu, bukan menampilkan tombol palsu.
  */
 import { useMemo, useState } from "react";
-import { api, type Earthwork } from "../lib/api";
+import { api, type Earthwork, type RoadAlignment } from "../lib/api";
 
 interface Props {
   log: (level: "info" | "ok" | "warn" | "err" | "solver", msg: string) => void;
@@ -33,6 +33,38 @@ export default function RoadWorkspace({ log }: Props) {
   const [res, setRes] = useState<CorridorRes | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+
+  // --- alinyemen ---
+  const [points, setPoints] = useState("0,0; 200,0; 200,150");
+  const [radius, setRadius] = useState(300);
+  const [speed, setSpeed] = useState(60);
+  const [align, setAlign] = useState<RoadAlignment | null>(null);
+  const [alignBusy, setAlignBusy] = useState(false);
+  const [alignErr, setAlignErr] = useState<string | null>(null);
+
+  const runAlignment = async () => {
+    setAlignBusy(true); setAlignErr(null);
+    try {
+      const r = await api.roadAlignment({
+        points, radius, speed_kmh: speed, e_max: 0.08,
+        g1_pct: gradePct, g2_pct: -1,
+      });
+      setAlign(r);
+      const h = r.horizontal;
+      log("ok", `Alinyemen ${h.points.length} titik: panjang ${h.total_length.toFixed(1)} m, ${h.curves.length} tikungan.`);
+      log("solver", `R_min ${r.min_radius.radius_min.toFixed(1)} m · e ${(r.superelevation.e_used * 100).toFixed(2)}% · SSD ${r.sight_distance.ssd.toFixed(1)} m (${r.sight_distance.governed_by}).`);
+      if (r.vertical) {
+        log("info", r.vertical.satisfied_by_grades
+          ? `Lengkung vertikal A=${r.vertical.A}%: kelandaian sudah memenuhi jarak pandang (L=0).`
+          : `Lengkung vertikal ${r.vertical.type} A=${r.vertical.A}%: L=${r.vertical.length.toFixed(1)} m, K=${r.vertical.K.toFixed(1)} m/%.`);
+      }
+      const bad = r.checks.filter((c) => !c.ok);
+      if (bad.length) log("warn", `Pemeriksaan GAGAL: ${bad.map((c) => c.name).join(", ")}.`);
+    } catch (e) {
+      setAlignErr((e as Error).message);
+      log("err", `Alinyemen gagal: ${(e as Error).message}`);
+    } finally { setAlignBusy(false); }
+  };
 
   /** Tanah asli: bergelombang di sepanjang koridor. */
   const existing = useMemo(
@@ -76,14 +108,118 @@ export default function RoadWorkspace({ log }: Props) {
     <div className="scroll-y" style={{ position: "absolute", inset: 0, padding: 14, background: "var(--bg-0)" }}>
       <div className="row wrap" style={{ marginBottom: 10 }}>
         <h3 style={{ margin: 0, fontSize: 14 }}>Rekayasa Jalan &amp; Raya</h3>
-        <span className="badge info">pekerjaan tanah koridor</span>
-        <span className="badge warn">alinyemen &amp; perkerasan belum</span>
+        <span className="badge info">alinyemen + pekerjaan tanah</span>
+        <span className="badge warn">perkerasan &amp; drainase belum</span>
       </div>
 
       <div className="note small" style={{ marginBottom: 12 }}>
-        Yang dapat dihitung hari ini: <b>galian/timbunan sepanjang koridor</b> dari profil
-        memanjang rencana vs tanah asli. Ini bukan desain jalan — belum ada alinyemen
-        horizontal, superelevasi, atau lapis perkerasan.
+        Yang dapat dihitung hari ini: <b>alinyemen horizontal</b> (tikungan, superelevasi,
+        jarak pandang henti, lengkung vertikal) dari koordinat titik yang Anda masukkan, dan
+        <b> galian/timbunan sepanjang koridor</b> dari profil rencana vs tanah asli.
+        Lapis perkerasan, drainase jalan, dan penampang melintang belum ada.
+      </div>
+
+      {/* ---- alinyemen ---- */}
+      <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
+        Alinyemen — tikungan, superelevasi, jarak pandang
+      </div>
+      <div style={{ border: "1px solid var(--line)", borderTop: "none", padding: 10, marginBottom: 12 }}>
+        <div className="row wrap" style={{ gap: 12, marginBottom: 10 }}>
+          <div className="field grow" style={{ margin: 0, minWidth: 220 }}>
+            <label>Titik alinyemen <span className="muted">(x,y dipisah titik koma)</span></label>
+            <input value={points} aria-label="Titik alinyemen" className="mono"
+              onChange={(e) => { setPoints(e.target.value); setAlign(null); }} />
+          </div>
+          <div className="field" style={{ margin: 0, width: 120 }}>
+            <label>Radius <span className="muted">(m)</span></label>
+            <input type="number" step="any" value={radius} aria-label="Radius tikungan"
+              onChange={(e) => { setRadius(Number(e.target.value)); setAlign(null); }} />
+          </div>
+          <div className="field" style={{ margin: 0, width: 130 }}>
+            <label>Kecepatan <span className="muted">(km/j)</span></label>
+            <input type="number" step="any" value={speed} aria-label="Kecepatan rencana"
+              onChange={(e) => { setSpeed(Number(e.target.value)); setAlign(null); }} />
+          </div>
+          <button className="btn primary" onClick={runAlignment} disabled={alignBusy}>
+            {alignBusy ? "Menghitung…" : "Hitung alinyemen"}
+          </button>
+        </div>
+
+        {alignErr && <div className="note small" style={{ borderColor: "var(--bad)", color: "var(--bad)" }}>{alignErr}</div>}
+
+        {align && (
+          <>
+            <div className="kv-grid" style={{ marginBottom: 10 }}>
+              <div className="kv"><div className="k">Panjang alinyemen</div><div className="v mono">{align.horizontal.total_length.toFixed(1)} m</div></div>
+              <div className="kv"><div className="k">Garis lurus (chord)</div><div className="v mono">{align.horizontal.chord.toFixed(1)} m</div></div>
+              <div className="kv"><div className="k">Jumlah tikungan</div><div className="v mono">{align.horizontal.curves.length}</div></div>
+              <div className="kv"><div className="k">R minimum</div><div className="v mono">{align.min_radius.radius_min.toFixed(1)} m</div></div>
+              <div className="kv"><div className="k">Superelevasi dipakai</div><div className="v mono">{(align.superelevation.e_used * 100).toFixed(2)}%</div></div>
+              <div className="kv"><div className="k">Jarak pandang henti</div><div className="v mono">{align.sight_distance.ssd.toFixed(1)} m</div></div>
+            </div>
+
+            {align.superelevation.limited_by_e_max && (
+              <div className="note small" style={{ borderColor: "var(--bad)", color: "var(--bad)", marginBottom: 6 }}>
+                Superelevasi dibutuhkan <b>{(align.superelevation.e_required * 100).toFixed(2)}%</b>,
+                melebihi batas {(align.superelevation.e_used * 100).toFixed(0)}%. Radius terlalu kecil
+                untuk kecepatan ini — perbesar radius atau turunkan kecepatan rencana.
+              </div>
+            )}
+
+            <div className="small muted" style={{ marginBottom: 6 }}>
+              SSD {align.sight_distance.ssd.toFixed(1)} m ditentukan oleh{" "}
+              <b>{align.sight_distance.governed_by}</b> (rumus {align.sight_distance.ssd_computed.toFixed(1)} m,
+              tabel {align.sight_distance.ssd_table.toFixed(1)} m) — nilai yang lebih panjang selalu dipakai.
+            </div>
+
+            <table className="tbl small" style={{ marginBottom: 10 }}>
+              <thead>
+                <tr><th>Titik</th><th>Azimut masuk</th><th>Defleksi</th><th>Arah</th></tr>
+              </thead>
+              <tbody>
+                {align.horizontal.curves.map((c, i) => (
+                  <tr key={i}>
+                    <td className="mono">({c.at[0].toFixed(0)}, {c.at[1].toFixed(0)})</td>
+                    <td className="mono">{c.azimuth_in.toFixed(1)}°</td>
+                    <td className="mono">{c.deflection_deg.toFixed(2)}°</td>
+                    <td>{c.side}</td>
+                  </tr>
+                ))}
+                {align.horizontal.curves.length === 0 && (
+                  <tr><td colSpan={4} className="muted">Alinyemen lurus — tidak ada tikungan.</td></tr>
+                )}
+              </tbody>
+            </table>
+
+            {align.vertical && (
+              <div className="small" style={{ marginBottom: 8 }}>
+                <b>Lengkung vertikal</b> ({align.vertical.type}, A = {align.vertical.A}%):{" "}
+                {align.vertical.satisfied_by_grades ? (
+                  <span className="muted">
+                    kelandaian sudah memenuhi jarak pandang — panjang untuk jarak pandang nol.
+                    Panjang untuk kenyamanan ditetapkan perencana.
+                  </span>
+                ) : (
+                  <span className="mono">L = {align.vertical.length.toFixed(1)} m, K = {align.vertical.K.toFixed(1)} m/%</span>
+                )}
+              </div>
+            )}
+
+            <table className="tbl small">
+              <thead><tr><th>Pemeriksaan</th><th>Dasar</th><th>Rasio</th><th>Status</th></tr></thead>
+              <tbody>
+                {align.checks.map((c, i) => (
+                  <tr key={i}>
+                    <td>{c.name}</td>
+                    <td className="muted small">{c.clause}</td>
+                    <td className="mono">{c.ratio.toFixed(2)}</td>
+                    <td style={{ color: c.ok ? "var(--ok)" : "var(--bad)" }}>{c.ok ? "lulus" : "GAGAL"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </>
+        )}
       </div>
 
       <div className="row wrap" style={{ gap: 12, marginBottom: 12 }}>
@@ -171,9 +307,12 @@ export default function RoadWorkspace({ log }: Props) {
       )}
 
       <div className="note small">
-        <b>Batas modul:</b> alinyemen horizontal/vertikal, superelevasi, penampang melintang,
-        lapis perkerasan, drainase jalan, dan kuantitas jalan <b>belum ada</b>. Volume di atas
-        adalah pekerjaan tanah koridor selebar satu sel grid — bukan volume jalan lengkap.
+        <b>Batas modul:</b> lapis perkerasan dan tebal struktur jalan, drainase jalan,
+        penampang melintang (bahu/median/saluran), keselarasan alinyemen horizontal–vertikal 3D,
+        dan kuantitas jalan <b>belum ada</b>. Jarak pandang memakai gesek pengereman AASHTO
+        dengan tabel sebagai lantai; tikungan dihitung dari radius tunggal, bukan radius
+        per tikungan. Volume di atas adalah pekerjaan tanah koridor selebar satu sel grid —
+        bukan volume jalan lengkap.
       </div>
     </div>
   );

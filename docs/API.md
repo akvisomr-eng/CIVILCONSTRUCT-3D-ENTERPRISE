@@ -634,6 +634,46 @@ permintaan, plus `note` yang menyatakan metode.
 > ditandai. Elemen yang tidak dapat dibaca sebagai swept solid dihitung di
 > `skipped` — volumenya **tidak** ikut pada `takeoff`, dan UI menyatakannya.
 
+## Jalan & raya — alinyemen (#16)
+
+### `POST /api/road/alignment`
+
+Alinyemen horizontal dari koordinat titik + kelayakan tikungan.
+
+```json
+{ "points": "0,0; 200,0; 200,150", "radius": 300, "speed_kmh": 60,
+  "e_max": 0.08, "g1_pct": 2, "g2_pct": -1 }
+```
+
+Response memuat `horizontal` (azimut, jarak, defleksi kiri/kanan), `design_curve`,
+`superelevation`, `min_radius`, `sight_distance`, `vertical`, `checks`, `summary`.
+
+### `POST /api/road/horizontal` · `POST /api/road/vertical`
+
+`horizontal` menerima `curve_type: "simple" | "scs"`; `vertical` menghitung
+lengkung cembung/cekung dari jarak pandang henti.
+
+### `GET /api/road/demo/alignment`
+
+Padanan GET (parameter query sama) agar rute dapat diverifikasi di produksi.
+
+**Dua tabel gesek AASHTO yang tidak boleh tertukar.** `f` untuk superelevasi
+adalah gesek **samping** (0,09–0,28); `f` untuk jarak pandang henti adalah gesek
+**pengereman** (0,28–0,40). Tertukar membuat SSD 80 km/jam menjadi 235,6 m
+(seharusnya ±137 m) dan K lengkung vertikal 84 m/% (tabel AASHTO ±26 m/%).
+
+**Jarak pandang henti memakai tabel sebagai lantai.** Pada 40 km/jam rumus
+memberi 44,4 m sedangkan tabel AASHTO 50 m; jarak yang lebih pendek dari standar
+berarti tidak aman, jadi yang dipakai selalu nilai terbesar. Response menyatakan
+`governed_by` dan kedua nilai mentahnya.
+
+**Lengkung vertikal tidak pernah negatif.** Rumus `L = 2S − 658/A` pada `S > L`
+dapat menghasilkan angka negatif; artinya kelandaian itu sendiri sudah memenuhi
+jarak pandang. Panjang dilaporkan `0` dengan `satisfied_by_grades: true` — bukan
+angka negatif yang menyesatkan.
+
+---
+
 ## Lapisan layar (UI) atas API ini
 
 Seluruh 28 workspace kini punya layar. Prinsip yang dipakai konsisten:

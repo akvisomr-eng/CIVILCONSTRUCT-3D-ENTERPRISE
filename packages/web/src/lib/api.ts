@@ -408,6 +408,51 @@ async function j<T>(res: Response): Promise<T> {
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 
+export interface AlignmentCurveLeg {
+  at: [number, number];
+  azimuth_in: number;
+  azimuth_out: number;
+  deflection_deg: number;
+  side: string;
+}
+
+export interface RoadCheck {
+  name: string;
+  clause: string;
+  demand: number;
+  capacity: number;
+  unit: string;
+  ratio: number;
+  ok: boolean;
+  detail: string;
+}
+
+export interface RoadAlignment {
+  horizontal: {
+    points: number[][];
+    legs: { from: number[]; to: number[]; length: number; azimuth_deg: number }[];
+    curves: AlignmentCurveLeg[];
+    total_length: number;
+    chord: number;
+    note: string;
+  };
+  design_curve: {
+    type: string; radius: number; delta_deg: number;
+    tangent: number; length_curve: number; length_total: number;
+    external?: number; spiral_length?: number; length_circle?: number;
+  };
+  superelevation: { e_required: number; e_used: number; limited_by_e_max: boolean };
+  min_radius: { radius_min: number; friction: number };
+  sight_distance: { ssd: number; ssd_computed: number; ssd_table: number; governed_by: string };
+  vertical: {
+    type: string; A: number; K: number; length: number;
+    satisfied_by_grades: boolean; length_raw: number; equation: string; note: string;
+  } | null;
+  checks: RoadCheck[];
+  summary: { ok: boolean };
+  notes: string[];
+}
+
 export const api = {
   health: () => fetch(`${API}/api/health`).then(j<{ status: string }>),
 
@@ -435,6 +480,13 @@ export const api = {
     fetch(`${API}/api/sections/compute`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(payload) }).then(j<SteelSection>),
 
   standards: () => fetch(`${API}/api/standards/`).then(j<Standard[]>),
+
+  roadAlignment: (body: {
+    points: string; radius: number; speed_kmh: number;
+    e_max?: number; g1_pct?: number; g2_pct?: number;
+  }) =>
+    fetch(`${API}/api/road/alignment`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<RoadAlignment>),
 
   earthwork: (existing: unknown, design: unknown) =>
     fetch(`${API}/api/terrain/earthwork`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ existing, design }) })
