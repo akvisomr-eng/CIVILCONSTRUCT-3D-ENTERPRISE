@@ -21,10 +21,10 @@ def port():
         yield p
 
 
-def _get(p: int, path: str):
+def _get(p: int, path: str, headers: dict | None = None):
     conn = HTTPConnection("127.0.0.1", p, timeout=60)
     try:
-        conn.request("GET", path)
+        conn.request("GET", path, headers=headers or {})
         resp = conn.getresponse()
         raw = resp.read()
         return resp.status, json.loads(raw)
@@ -32,11 +32,11 @@ def _get(p: int, path: str):
         conn.close()
 
 
-def _post(p: int, path: str, payload: dict):
+def _post(p: int, path: str, payload: dict, headers: dict | None = None):
     conn = HTTPConnection("127.0.0.1", p, timeout=60)
     try:
         conn.request("POST", path, body=json.dumps(payload),
-                     headers={"Content-Type": "application/json"})
+                     headers={"Content-Type": "application/json", **(headers or {})})
         resp = conn.getresponse()
         raw = resp.read()
         return resp.status, json.loads(raw)
@@ -371,3 +371,81 @@ def test_price_master_validate_rejects_unsourced(port):
     })
     assert status == 400
     assert "sumber" in body["detail"]
+
+
+# ---- master data harga ber-versi (#29) -------------------------------------
+
+_ID = {"X-User-Id": "u1", "X-Organization-Id": "orgA", "X-Role": "admin"}
+_ENG = {"X-User-Id": "u1", "X-Organization-Id": "orgA", "X-Role": "engineer"}
+_VIEW = {"X-User-Id": "u1", "X-Organization-Id": "orgA", "X-Role": "viewer"}
+
+
+def test_price_versions_require_identity(port):
+    """Master harga adalah aset organisasi; anonim tidak boleh membaca."""
+    status, body = _get(port, "/api/price/versions")
+    assert status == 401
+    assert "identitas" in body["detail"]
+
+
+def test_price_versions_reject_invalid_identity(port):
+    status, body = _get(port, "/api/price/versions", headers={
+        "X-User-Id": "u1", "X-Organization-Id": "orgA", "X-Role": "raja"})
+    assert status == 401
+
+
+def test_engineer_cannot_write_price_master(port):
+    """Pemisahan tugas: penyusun RAB tidak boleh mengubah harga dasarnya.
+
+    Penolakan harus 403 (bukan 500): percobaan akses tidak sah bukan
+    kesalahan server, dan menyamarkannya sebagai 500 menyembunyikan niat.
+    """
+    status, body = _post(port, "/api/price/versions",
+                         {"master": {"materials": []}}, headers=_ENG)
+    assert status == 403
+    assert "harga:write" in body["detail"]
+
+
+def test_viewer_cannot_write_price_master(port):
+    status, body = _post(port, "/api/price/versions",
+                         {"master": {"materials": []}}, headers=_VIEW)
+    assert status == 403
+
+
+def test_viewer_may_read_price_master(port):
+    """Viewer boleh melihat RAB, jadi izin bacanya harus ada.
+
+    Tanpa Supabase, jawabannya 503 (penyimpanan belum ada) — BUKAN 403.
+    503 di sini membuktikan izin lolos dan yang kurang hanyalah basis data.
+    """
+    status, body = _get(port, "/api/price/versions", headers=_VIEW)
+    assert status in (200, 503)
+    assert status != 403
+
+
+def test_price_versions_diff_requires_from_and_to(port):
+    status, body = _get(port, "/api/price/versions/diff", headers=_ID)
+    assert status == 400
+    assert "wajib" in body["detail"]
+
+
+def test_price_versions_diff_rejects_bad_version(port):
+    status, body = _get(port, "/api/price/versions/diff?from=x&to=2", headers=_ID)
+    assert status == 400
+
+
+def test_static_routes_win_over_parameterised(port):
+    """Penjaga urutan rute: /versions/diff tidak boleh tertangkap {version}.
+
+    Sebelum diperbaiki, urutan pendaftaran membuat /versions/diff dan
+    /versions/summary ditangani sebagai "versi bernama diff" sehingga
+    membalas "nomor versi harus bilangan bulat" — pesan yang menyesatkan.
+    """
+    status, body = _get(port, "/api/price/versions/diff", headers=_ID)
+    assert status == 400
+    assert "wajib diisi" in body["detail"], (
+        "rute diff tidak tercapai — periksa urutan ROUTES")
+
+    status, body = _get(port, "/api/price/versions/summary", headers=_ID)
+    assert status in (200, 503), (
+        "rute summary tertangkap rute parametrik")
+    assert "nomor versi" not in str(body.get("detail", ""))

@@ -5,11 +5,17 @@ izin dapat diuji kebenarannya secara menyeluruh. Lapisan penyimpanan memanggil
 fungsi di sini, bukan sebaliknya.
 
 Peran dan izin
-    viewer   proyek:read
-    engineer proyek:read, proyek:write, proyek:version
+    viewer   proyek:read, harga:read
+    engineer proyek:read, proyek:write, proyek:version, harga:read
     admin    proyek:read, proyek:write, proyek:version, proyek:delete,
-             audit:read, anggota:read, anggota:write
+             audit:read, anggota:read, anggota:write, harga:read, harga:write
     owner    semua izin, termasuk organisasi:write
+
+Pemisahan tugas pada harga
+    ``harga:write`` sengaja TIDAK diberikan kepada ``engineer``. Engineer
+    menyusun RAB dari master data harga; bila ia juga boleh mengubah harga
+    dasarnya, ia dapat menaikkan harga lalu menyetujui RAB-nya sendiri.
+    Membaca harga terbuka untuk semua peran (viewer pun perlu melihat RAB).
 
 Prinsip yang ditegakkan
     * Deny by default: izin yang tidak terdaftar ditolak.
@@ -33,14 +39,16 @@ PERMISSIONS: FrozenSet[str] = frozenset({
     "anggota:read",
     "anggota:write",
     "organisasi:write",
+    "harga:read",
+    "harga:write",
 })
 
 ROLE_GRANTS: Dict[str, FrozenSet[str]] = {
-    "viewer": frozenset({"proyek:read"}),
-    "engineer": frozenset({"proyek:read", "proyek:write", "proyek:version"}),
+    "viewer": frozenset({"proyek:read", "harga:read"}),
+    "engineer": frozenset({"proyek:read", "proyek:write", "proyek:version", "harga:read"}),
     "admin": frozenset({
         "proyek:read", "proyek:write", "proyek:version", "proyek:delete",
-        "audit:read", "anggota:read", "anggota:write",
+        "audit:read", "anggota:read", "anggota:write", "harga:read", "harga:write",
     }),
     "owner": PERMISSIONS,
 }

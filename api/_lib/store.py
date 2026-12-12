@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 TABLE = "projects"
+PRICE_TABLE = "price_masters"
 
 # Nama variabel environment (diisi di Vercel)
 ENV_URL = "SUPABASE_URL"
@@ -331,3 +332,87 @@ def health() -> Dict[str, Any]:
             "schema_file": "supabase/migrations/0001_init.sql",
         }
 
+
+
+# ---------------------------------------------------------------------------
+# Master data harga ber-versi (#29)
+# ---------------------------------------------------------------------------
+# Tabel terpisah dari `projects`: master data harga adalah aset TENANT, bukan
+# proyek. Satu organisasi memakai satu rantai versi untuk semua RAB-nya.
+#
+# Skema yang dibutuhkan di Supabase (SQL di docs/API.md):
+#   price_masters(id uuid pk, organization_id text, version int4,
+#                 created_at timestamptz, created_by text, note text,
+#                 changes jsonb, master jsonb, parent_id uuid null)
+
+def list_price_versions(organization_id: str, limit: int = 50) -> List[Dict[str, Any]]:
+    """Riwayat versi master harga satu organisasi, terbaru dulu.
+
+    `organization_id` WAJIB dan disaring di sisi server (query), bukan di
+    klien: menyaring di klien berarti data tenant lain tetap terkirim.
+    """
+    if not organization_id:
+        raise ValueError("organization_id wajib untuk membaca master harga")
+    q = (
+        f"{PRICE_TABLE}?select=*"
+        f"&organization_id=eq.{urllib.parse.quote(organization_id)}"
+        f"&order=version.desc&limit={int(limit)}"
+    )
+    rows = _request("GET", q) or []
+    return [_price_summary(r) for r in rows]
+
+
+def _price_summary(row: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": row.get("id"),
+        "organization_id": row.get("organization_id"),
+        "version": row.get("version"),
+        "created_at": row.get("created_at"),
+        "created_by": row.get("created_by"),
+        "note": row.get("note"),
+        "changes": row.get("changes") or [],
+        "counts": (row.get("master") or {}).get("counts"),
+        "parent_id": row.get("parent_id"),
+    }
+
+
+def get_price_version(organization_id: str, version: int) -> Optional[Dict[str, Any]]:
+    """Satu versi lengkap dengan snapshot master (dipakai untuk menghitung RAB)."""
+    q = (
+        f"{PRICE_TABLE}?select=*"
+        f"&organization_id=eq.{urllib.parse.quote(organization_id)}"
+        f"&version=eq.{int(version)}&limit=1"
+    )
+    rows = _request("GET", q) or []
+    if not rows:
+        return None
+    row = rows[0]
+    return {**_price_summary(row), "master": row.get("master") or {}}
+
+
+def latest_price_version(organization_id: str) -> Optional[Dict[str, Any]]:
+    rows = list_price_versions(organization_id, limit=1)
+    if not rows:
+        return None
+    return get_price_version(organization_id, int(rows[0]["version"]))
+
+
+def create_price_version(
+    organization_id: str, version: int, created_by: str, note: str,
+    master: Dict[str, Any], changes: List[Dict[str, Any]],
+    parent_id: Optional[str] = None,
+) -> Dict[str, Any]:
+    row = {
+        "id": _uuid(),
+        "organization_id": organization_id,
+        "version": int(version),
+        "created_at": _now(),
+        "created_by": created_by,
+        "note": note,
+        "changes": changes,
+        "master": master,
+        "parent_id": parent_id,
+    }
+    out = _request("POST", PRICE_TABLE, body=row,
+                   extra={"Prefer": "return=representation"})
+    return _price_summary((out or [row])[0])

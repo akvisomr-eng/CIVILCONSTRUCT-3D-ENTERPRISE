@@ -483,6 +483,28 @@ export const api = {
 
   priceMasterDemo: () => fetch(`${API}/api/price/master/demo`).then(j<unknown>),
 
+  /** Riwayat versi master harga organisasi. Butuh header identitas. */
+  priceVersions: (identity: Record<string, string>) =>
+    fetch(`${API}/api/price/versions`, { headers: identity }).then(j<unknown>),
+
+  priceVersion: (identity: Record<string, string>, version: number) =>
+    fetch(`${API}/api/price/versions/${version}`, { headers: identity }).then(j<unknown>),
+
+  /** Simpan versi baru. Server menolak versi tanpa perubahan nyata. */
+  priceVersionSave: (identity: Record<string, string>, master: unknown, note: string) =>
+    fetch(`${API}/api/price/versions`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, ...identity },
+      body: JSON.stringify({ master, note }),
+    }).then(j<unknown>),
+
+  priceVersionsDiff: (identity: Record<string, string>, from: number, to: number) =>
+    fetch(`${API}/api/price/versions/diff?from=${from}&to=${to}`, { headers: identity })
+      .then(j<unknown>),
+
+  priceVersionsSummary: (identity: Record<string, string>) =>
+    fetch(`${API}/api/price/versions/summary`, { headers: identity }).then(j<unknown>),
+
   priceMasterValidate: (body: unknown) =>
     fetch(`${API}/api/price/master/validate`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<unknown>),

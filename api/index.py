@@ -28,6 +28,7 @@ from cengine import (ahsp, ar, bim, cad2d, concrete, copilot, cost, demo_project
                      epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, road,
                      schedule4d, seismic, sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
+from cengine import price_history  # noqa: E402
 from cengine.steel import checks_summary  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -1739,6 +1740,142 @@ def _contour(_p, _q, _b, body):
     level = float(body.get("level", 0.0))
     segs = grid.contour(level)
     return 200, {"level": level, "segments": [list(s) for s in segs], "count": len(segs)}
+
+
+# ---- master data harga ber-versi (#29) ----
+
+def _need_identity(headers):
+    """Master harga adalah aset organisasi: tanpa identitas sah, tidak ada."""
+    if not _identity_headers_present(headers):
+        raise ApiError(401, "Master data harga butuh identitas organisasi "
+                            "(X-User-Id, X-Organization-Id, X-Role)")
+    principal = _principal(headers)
+    if principal is None:
+        raise ApiError(401, "Header identitas tidak sah")
+    return principal
+
+
+@route("GET", "api/price/versions")
+def _price_versions(_p, _q, headers, _body):
+    """Riwayat versi master harga organisasi pelaku.
+
+    Penyaringan tenant dilakukan di sisi penyimpanan (query), bukan di klien.
+    """
+    _need_identity(headers)
+    principal = _authorize(headers, "harga:read", entity="harga")
+    _need_store()
+    rows = store.list_price_versions(principal.organization_id)
+    return 200, {"organization_id": principal.organization_id,
+                 "versions": rows, "count": len(rows)}
+
+
+# CATATAN URUTAN: rute statis HARUS didaftarkan sebelum rute berparameter.
+# `api/price/versions/{version}` cocok untuk segmen apa pun, termasuk "diff"
+# dan "summary". Ketika urutannya terbalik, /versions/diff ditangani sebagai
+# "versi bernama diff" dan membalas "nomor versi harus bilangan bulat" —
+# pesan yang menyesatkan, karena rutenya tidak pernah tercapai.
+
+@route("GET", "api/price/versions/diff")
+def _price_versions_diff(_p, q, headers, _body):
+    """Bandingkan dua versi tersimpan: apa yang berubah dan berapa harganya."""
+    _need_identity(headers)
+    principal = _authorize(headers, "harga:read", entity="harga")
+    # Validasi masukan SEBELUM memeriksa penyimpanan: parameter yang salah
+    # adalah kesalahan pengguna (400), bukan konfigurasi server (503).
+    raw_from = (q.get("from") or [""])[0].strip()
+    raw_to = (q.get("to") or [""])[0].strip()
+    if not raw_from or not raw_to:
+        raise ApiError(400, "from dan to wajib diisi (nomor versi)")
+    try:
+        a, b = int(raw_from), int(raw_to)
+    except ValueError:
+        raise ApiError(400, f"from/to harus bilangan bulat (diberikan '{raw_from}', '{raw_to}')")
+    if a < 1 or b < 1:
+        raise ApiError(400, "nomor versi dimulai dari 1")
+    _need_store()
+    rom = store.get_price_version(principal.organization_id, a)
+    to = store.get_price_version(principal.organization_id, b)
+    if rom is None or to is None:
+        raise ApiError(404, "salah satu versi tidak ditemukan")
+    try:
+        ma = ahsp.PriceMaster.from_dict(rom["master"])
+        mb = ahsp.PriceMaster.from_dict(to["master"])
+    except ahsp.PriceError as e:
+        raise ApiError(500, f"data versi tersimpan tidak sah: {e}")
+    changes = price_history.diff_masters(ma, mb)
+    return 200, {"from": a, "to": b,
+                 "changes": [c.as_dict() for c in changes],
+                 "count": len(changes)}
+
+
+@route("GET", "api/price/versions/summary")
+def _price_versions_summary(_p, _q, headers, _body):
+    """Ringkasan riwayat: jumlah versi, perubahan terbesar pada harga."""
+    _need_identity(headers)
+    principal = _authorize(headers, "harga:read", entity="harga")
+    _need_store()
+    rows = store.list_price_versions(principal.organization_id)
+    versions = [price_history.PriceVersion(
+        int(r["version"]), r.get("created_at") or "", r.get("created_by") or "",
+        r.get("note") or "", ahsp.PriceMaster(), changes=r.get("changes") or [])
+        for r in rows]
+    return 200, price_history.summarize_history(versions)
+
+
+@route("GET", "api/price/versions/{version}")
+def _price_version(p, _q, headers, _body):
+    _need_identity(headers)
+    principal = _authorize(headers, "harga:read", entity="harga")
+    try:
+        v = int(p["version"])
+    except ValueError:
+        raise ApiError(400, "nomor versi harus bilangan bulat")
+    _need_store()
+    row = store.get_price_version(principal.organization_id, v)
+    if row is None:
+        raise ApiError(404, f"Versi {v} tidak ada untuk organisasi ini")
+    return 200, row
+
+
+@route("POST", "api/price/versions")
+def _price_version_create(_p, _q, headers, body):
+    """Simpan versi master baru. Menolak versi tanpa perubahan nyata."""
+    _need_identity(headers)
+    principal = _authorize(headers, "harga:write", entity="harga")
+    _need_store()
+
+    if not body or body.get("master") is None:
+        raise ApiError(400, "body harus memuat 'master'")
+    try:
+        master = ahsp.PriceMaster.from_dict(body["master"])
+    except ahsp.PriceError as e:
+        raise ApiError(400, str(e))
+
+    history: list = []
+    latest = store.latest_price_version(principal.organization_id)
+    if latest is not None:
+        prev_master = ahsp.PriceMaster.from_dict(latest.get("master") or {})
+        history = [price_history.PriceVersion(
+            int(latest["version"]), latest.get("created_at") or "",
+            latest.get("created_by") or "sistem", latest.get("note") or "",
+            prev_master)]
+        parent_id = latest.get("id")
+    else:
+        parent_id = None
+
+    try:
+        ver = price_history.next_version(
+            history, master, principal.user_id, store._now(),
+            str(body.get("note") or ""))
+    except price_history.VersionError as e:
+        raise ApiError(400, str(e))
+
+    saved = store.create_price_version(
+        principal.organization_id, ver.version, principal.user_id, ver.note,
+        master.as_dict(), [c.as_dict() for c in ver.changes], parent_id)
+    _audit(principal, "harga:versi-baru", "harga", str(ver.version),
+           f"{len(ver.changes)} perubahan")
+    return 201, {**saved, "change_count": len(ver.changes)}
 
 
 # ---- proyek (Supabase) ----

@@ -332,7 +332,12 @@ console.log("\n[13] Master data harga (#29) & Generator RAB (#30)");
   check("layar master harga terbuka", /Master Data Harga & AHSP/.test(text()));
   check("master harga punya editor JSON", !!doc.querySelector('[aria-label="Data harga JSON"]'));
   check("master harga punya batas umur harga", !!doc.querySelector('[aria-label="Umur maksimum harga"]'));
-  check("master harga menyatakan batas modul", /data harga belum tersimpan permanen/.test(text()));
+  check("master harga menyatakan batas modul", /riwayat versi memerlukan Supabase/.test(text()));
+  check("master harga menyatakan batas autentikasi",
+    /header identitas hanya/.test(text()) || /tidak membuktikan siapa/.test(text()));
+  check("master harga punya panel riwayat versi", /Riwayat versi harga/.test(text()));
+  check("master harga punya tombol simpan versi",
+    [...doc.querySelectorAll("button")].some((b) => /Simpan versi master/i.test(b.textContent)));
 
   const back2 = [...doc.querySelectorAll("button")].find((b) => /Ruang Kerja/.test(b.textContent));
   if (back2) { back2.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(400); }

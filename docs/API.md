@@ -728,6 +728,59 @@ alasan, bukan `0`, karena nol terbaca sebagai nilai nyata.
 
 ---
 
+## Riwayat versi master harga (#29)
+
+Butuh identitas (`X-User-Id`, `X-Organization-Id`, `X-Role`) dan Supabase
+dengan migrasi `supabase/migrations/0003_price_masters.sql`.
+
+### `GET /api/price/versions` · `GET /api/price/versions/{version}`
+
+Riwayat versi satu organisasi. **Penyaringan tenant di query server**, bukan
+di klien — menyaring di klien berarti data tenant lain tetap terkirim.
+
+### `POST /api/price/versions`
+
+```json
+{ "master": { "materials": [...], "wages": [], "tools": [], "transports": [] },
+  "note": "harga semen naik per Maret" }
+```
+
+Membalas **201** dengan nomor versi dan jumlah perubahan. Menolak:
+
+| Kondisi | Status |
+|---|---|
+| tanpa identitas / identitas tidak sah | 401 |
+| peran tanpa `harga:write` | **403** (bukan 500) |
+| master tidak sah (tanpa sumber/tanggal) | 400 |
+| **tidak ada perubahan** dibanding versi terakhir | 400 |
+
+### `GET /api/price/versions/diff?from=1&to=2` · `GET /api/price/versions/summary`
+
+Diff antar dua versi tersimpan; ringkasan riwayat (jumlah versi, perubahan
+harga terbesar menurut **selisih absolut** — penurunan tajam sama pentingnya
+dengan kenaikan).
+
+**Urutan rute adalah bagian dari kontrak.** `api/price/versions/{version}`
+cocok untuk segmen apa pun, termasuk `diff` dan `summary`. Rute statis
+didaftarkan lebih dulu; bila urutannya terbalik, `/versions/diff` dibalas
+"nomor versi harus bilangan bulat" — pesan yang menyesatkan karena rutenya
+tidak pernah tercapai. Tes `test_static_routes_win_over_parameterised`
+mengunci ini.
+
+**Urutan validasi juga bagian dari kontrak.** Parameter yang salah adalah
+kesalahan pengguna (400), bukan konfigurasi server (503). Karena itu masukan
+divalidasi *sebelum* memeriksa ketersediaan penyimpanan.
+
+**Pemisahan tugas.** `harga:read` diberikan ke semua peran; `harga:write`
+hanya `admin`/`owner`. Engineer menyusun RAB dari harga dasar — bila ia juga
+boleh mengubahnya, ia dapat menaikkan harga lalu menyetujui RAB-nya sendiri.
+
+**Append-only ditegakkan basis data.** Trigger `price_masters_forbid_update`
+dan `..._forbid_delete` menolak UPDATE/DELETE. Riwayat yang bisa ditimpa
+bukan riwayat; aturan yang hanya hidup di kode dapat dilanggar skrip manual.
+
+---
+
 ## Lapisan layar (UI) atas API ini
 
 Seluruh 28 workspace kini punya layar. Prinsip yang dipakai konsisten:

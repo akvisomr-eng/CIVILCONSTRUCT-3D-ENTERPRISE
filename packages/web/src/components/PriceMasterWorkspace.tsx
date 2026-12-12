@@ -30,6 +30,12 @@ interface MasterData {
 
 type Tab = "materials" | "wages" | "tools" | "transports";
 
+interface VersionRow {
+  version: number; created_at: string; created_by: string; note: string;
+  change_count?: number; changes?: { kind: string; entity: string; code: string; field: string; before?: unknown; after?: unknown }[];
+  counts?: Record<string, number>;
+}
+
 const rp = (v: number) => "Rp " + v.toLocaleString("id-ID", { maximumFractionDigits: 0 });
 const isSynthetic = (s: string) => /sintetis/i.test(s || "");
 
@@ -41,6 +47,14 @@ export default function PriceMasterWorkspace({ log }: { log: LogFn }) {
   const [asOf, setAsOf] = useState("2026-12-12");
   const [maxAge, setMaxAge] = useState(90);
   const [raw, setRaw] = useState<string>("");
+  // Identitas organisasi untuk riwayat versi. Ini BUKAN login — lihat catatan
+  // di layar: header identitas mengidentifikasi tenant, bukan mengautentikasi.
+  const [userId, setUserId] = useState("u-001");
+  const [orgId, setOrgId] = useState("org-contoh");
+  const [role, setRole] = useState("admin");
+  const [versions, setVersions] = useState<VersionRow[] | null>(null);
+  const [verErr, setVerErr] = useState<string | null>(null);
+  const [verNote, setVerNote] = useState("");
 
   const loadDemo = async () => {
     setBusy(true); setErr(null);
@@ -81,6 +95,39 @@ export default function PriceMasterWorkspace({ log }: { log: LogFn }) {
       setErr((e as Error).message);
       log("err", `Validasi master data gagal: ${(e as Error).message}`);
     } finally { setBusy(false); }
+  };
+
+  const identity = { "X-User-Id": userId, "X-Organization-Id": orgId, "X-Role": role };
+
+  const loadVersions = async () => {
+    setVerErr(null);
+    try {
+      const d = await api.priceVersions(identity) as unknown as { versions: VersionRow[]; count: number };
+      setVersions(d.versions ?? []);
+      log("ok", `Riwayat harga ${orgId}: ${d.count} versi tersimpan.`);
+      if (!d.count) log("info", "Belum ada versi tersimpan — simpan versi pertama untuk memulai riwayat.");
+    } catch (e) {
+      setVersions(null);
+      setVerErr((e as Error).message);
+      log("warn", `Riwayat harga tidak dapat dibaca: ${(e as Error).message}`);
+    }
+  };
+
+  const saveVersion = async () => {
+    setVerErr(null);
+    try {
+      let parsed: unknown;
+      try { parsed = JSON.parse(raw); } catch {
+        throw new Error("JSON tidak sah — validasi dulu sebelum menyimpan");
+      }
+      const d = await api.priceVersionSave(identity, parsed, verNote) as unknown as VersionRow;
+      log("ok", `Versi ${d.version} tersimpan: ${d.change_count ?? (d.changes?.length ?? 0)} perubahan oleh ${d.created_by}.`);
+      setVerNote("");
+      await loadVersions();
+    } catch (e) {
+      setVerErr((e as Error).message);
+      log("err", `Simpan versi gagal: ${(e as Error).message}`);
+    }
   };
 
   const syntheticCount = useMemo(() => {
@@ -238,11 +285,89 @@ export default function PriceMasterWorkspace({ log }: { log: LogFn }) {
         </>
       )}
 
+      {/* ---- riwayat versi ---- */}
+      <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
+        Riwayat versi harga — append-only per organisasi
+      </div>
+      <div style={{ border: "1px solid var(--line)", borderTop: "none", padding: 10, marginBottom: 12 }}>
+        <div className="row wrap" style={{ gap: 10, marginBottom: 8 }}>
+          <div className="field" style={{ margin: 0, width: 140 }}>
+            <label>User</label>
+            <input value={userId} aria-label="User id" onChange={(e) => setUserId(e.target.value)} />
+          </div>
+          <div className="field" style={{ margin: 0, width: 160 }}>
+            <label>Organisasi</label>
+            <input value={orgId} aria-label="Organisasi id" onChange={(e) => setOrgId(e.target.value)} />
+          </div>
+          <div className="field" style={{ margin: 0, width: 120 }}>
+            <label>Peran</label>
+            <select value={role} aria-label="Peran" onChange={(e) => setRole(e.target.value)}>
+              <option value="viewer">viewer</option>
+              <option value="engineer">engineer</option>
+              <option value="admin">admin</option>
+              <option value="owner">owner</option>
+            </select>
+          </div>
+          <button className="btn" onClick={loadVersions}>Muat riwayat</button>
+        </div>
+
+        <div className="note small" style={{ marginBottom: 8 }}>
+          Header identitas di atas mengidentifikasi <b>tenant</b>, bukan mengautentikasi orang.
+          Tanpa Supabase Auth, siapa pun yang mengetik organisasi lain dan mengaku admin akan
+          dilayani — batas ini <b>belum</b> menjadi kontrol keamanan nyata.
+          Hanya peran <b>admin/owner</b> yang boleh menyimpan versi; engineer hanya membaca.
+        </div>
+
+        {verErr && <div className="note small" style={{ borderColor: "var(--bad)", color: "var(--bad)", marginBottom: 8 }}>{verErr}</div>}
+
+        {versions !== null && (
+          <>
+            <div className="kv-grid" style={{ marginBottom: 8 }}>
+              <div className="kv"><div className="k">Versi tersimpan</div><div className="v mono">{versions.length}</div></div>
+              <div className="kv"><div className="k">Terbaru</div><div className="v mono">{versions[0]?.version ?? "—"}</div></div>
+              <div className="kv"><div className="k">Total perubahan</div>
+                <div className="v mono">{versions.reduce((a, v) => a + (v.change_count ?? v.changes?.length ?? 0), 0)}</div>
+              </div>
+            </div>
+
+            {versions.length > 0 && (
+              <table className="tbl small" style={{ marginBottom: 8 }}>
+                <thead><tr><th>Versi</th><th>Waktu</th><th>Oleh</th><th>Perubahan</th><th>Catatan</th></tr></thead>
+                <tbody>
+                  {versions.map((v) => (
+                    <tr key={v.version}>
+                      <td className="mono">{v.version}</td>
+                      <td className="mono muted">{String(v.created_at).slice(0, 19).replace("T", " ")}</td>
+                      <td className="mono">{v.created_by}</td>
+                      <td className="mono">{v.change_count ?? v.changes?.length ?? 0}</td>
+                      <td className="muted">{v.note}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </>
+        )}
+
+        <div className="row wrap" style={{ gap: 10 }}>
+          <div className="field grow" style={{ margin: 0, minWidth: 220 }}>
+            <label>Catatan versi</label>
+            <input value={verNote} aria-label="Catatan versi"
+              placeholder="mis. harga semen naik per Maret"
+              onChange={(e) => setVerNote(e.target.value)} />
+          </div>
+          <button className="btn primary" onClick={saveVersion} disabled={!raw.trim()}>
+            Simpan versi master
+          </button>
+        </div>
+      </div>
+
       <div className="note small" style={{ marginTop: 12 }}>
-        <b>Batas modul:</b> data harga belum tersimpan permanen di server — layar ini memvalidasi
-        dan menghitung, bukan menjadi basis data proyek. Penyimpanan master data per organisasi,
-        impor CSV/Excel AHSP, indeks harga wilayah, dan riwayat perubahan harga (audit trail)
-        <b> belum ada</b>. AHSP-nya sendiri bisa disusun di layar #30.
+        <b>Batas modul:</b> riwayat versi memerlukan Supabase yang sudah dimigrasi
+        (<code>0003_price_masters.sql</code>); tanpa itu layar menyatakan 503, bukan berpura-pura
+        menyimpan. Impor CSV/Excel AHSP, indeks harga wilayah, persetujuan berjenjang, dan
+        autentikasi sungguhan (Supabase Auth) <b>belum ada</b> — header identitas hanya
+        menandai tenant, tidak membuktikan siapa pelakunya. AHSP disusun di layar #30.
       </div>
     </div>
   );

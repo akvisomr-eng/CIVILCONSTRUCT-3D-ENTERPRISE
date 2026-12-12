@@ -49,7 +49,12 @@ def test_roles_route_lists_all_four_roles(port):
     status, data = _req(port, "GET", "/api/epm/roles")
     assert status == 200
     assert [r["role"] for r in data["roles"]] == ["viewer", "engineer", "admin", "owner"]
-    assert len(data["permissions"]) == 8
+    # Jumlah izin boleh bertambah (mis. harga:read/harga:write). Yang penting:
+    # daftar izin lengkap dan memuat izin inti proyek.
+    assert len(data["permissions"]) >= 8
+    assert {"proyek:read", "proyek:write", "proyek:version", "proyek:delete",
+            "audit:read", "anggota:read", "anggota:write", "organisasi:write"
+            } <= set(data["permissions"])
 
 
 def test_roles_route_states_deny_by_default(port):
@@ -70,7 +75,11 @@ def test_whoami_returns_effective_permissions(port):
     status, data = _req(port, "GET", "/api/epm/whoami", headers=ENGINEER)
     assert status == 200
     assert data["principal"]["role"] == "engineer"
-    assert data["permissions"] == ["proyek:read", "proyek:version", "proyek:write"]
+    # Engineer: proyek penuh, harga HANYA baca (pemisahan tugas).
+    assert set(data["permissions"]) == {
+        "proyek:read", "proyek:version", "proyek:write", "harga:read"}
+    assert "harga:write" not in data["permissions"], (
+        "engineer tidak boleh mengubah harga lalu menyetujui RAB-nya sendiri")
 
 
 def test_unknown_role_is_rejected_not_defaulted(port):
