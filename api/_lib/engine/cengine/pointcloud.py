@@ -125,7 +125,7 @@ def cloud_quality(
         "notes": [
             "Kepadatan = jumlah titik / luas tapak bounding box (bukan luas permukaan).",
             "Kualitas geometri (RMSE GCP, akurasi) tidak dapat dihitung tanpa titik kontrol.",
-            "Modul tidak men-decode LAS/LAZ; titIK harus diberikan sebagai masukan.",
+            "Modul tidak men-decode LAS/LAZ; titik harus diberikan sebagai masukan.",
         ],
     }
 
