@@ -102,6 +102,7 @@ def summary(row: Dict[str, Any]) -> Dict[str, Any]:
         "id": row.get("id"),
         "name": row.get("name"),
         "owner": row.get("owner", "demo"),
+        "organization_id": row.get("organization_id", "demo"),
         "dimension": row.get("dimension", "2D"),
         "version": row.get("version", 1),
         "parent_id": row.get("parent_id"),
@@ -133,11 +134,15 @@ def get_project(pid: str) -> Optional[Dict[str, Any]]:
     return {**summary(row), "data": row.get("data") or {}}
 
 
-def create_project(name: str, data: Any, dimension: str = "2D", owner: str = "demo") -> Dict[str, Any]:
+def create_project(
+    name: str, data: Any, dimension: str = "2D", owner: str = "demo",
+    organization_id: str = "demo",
+) -> Dict[str, Any]:
     row = {
         "id": _uuid(),
         "name": name,
         "owner": owner,
+        "organization_id": organization_id,
         "dimension": dimension,
         "data": data,
         "version": 1,
@@ -186,6 +191,40 @@ def delete_project(pid: str) -> bool:
         return True
     except RuntimeError:
         return False
+
+
+AUDIT_TABLE = "audit_log"
+
+
+def write_audit(rows: List[Dict[str, Any]]) -> bool:
+    """Tulis jejak audit. Kegagalan audit TIDAK boleh membatalkan operasi data.
+
+    Mengembalikan True bila tertulis. Bila penyimpanan belum dikonfigurasi
+    atau tabel belum ada, kembalikan False — pemanggil mencatatnya, bukan
+    melempar galat yang akan menyembunyikan keberhasilan operasi sebenarnya.
+    """
+    if not rows:
+        return True
+    if not configured():
+        return False
+    try:
+        _request("POST", AUDIT_TABLE, body=rows, extra={"Prefer": "return=minimal"})
+        return True
+    except RuntimeError:
+        return False
+
+
+def list_audit(organization_id: str, limit: int = 100) -> List[Dict[str, Any]]:
+    """Baca jejak audit satu organisasi, terbaru lebih dulu."""
+    if not configured():
+        raise RuntimeError("Supabase belum dikonfigurasi")
+    limit = max(1, min(int(limit), 500))
+    q = (
+        f"{AUDIT_TABLE}?select=*"
+        f"&organization_id=eq.{urllib.parse.quote(organization_id)}"
+        f"&order=created_at.desc&limit={limit}"
+    )
+    return _request("GET", q) or []
 
 
 def health() -> Dict[str, Any]:

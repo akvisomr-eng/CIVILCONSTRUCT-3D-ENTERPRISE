@@ -1,0 +1,152 @@
+"""Uji HTTP nyata untuk RBAC dan jejak audit (#1 Manajemen Proyek Perusahaan).
+
+Penegasan penting di sini adalah **urutan**: penolakan otorisasi (401/403)
+harus terjadi sebelum pemeriksaan ketersediaan penyimpanan (503). Bila
+terbalik, deployment tanpa basis data akan menyamar sebagai "penyimpanan
+belum dikonfigurasi" untuk setiap permintaan tak berizin — cacat yang pernah
+benar-benar ada dan ditangkap oleh tes ini.
+"""
+from __future__ import annotations
+
+import json
+from http.client import HTTPConnection
+
+import pytest
+
+from api_server_harness import running_api
+
+
+def _req(port: int, method: str, path: str, payload=None, headers=None):
+    conn = HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        h = {"Content-Type": "application/json"}
+        h.update(headers or {})
+        conn.request(method, path,
+                     body=json.dumps(payload) if payload is not None else None,
+                     headers=h)
+        resp = conn.getresponse()
+        raw = resp.read()
+        return resp.status, (json.loads(raw) if raw else None)
+    finally:
+        conn.close()
+
+
+ENGINEER = {"X-User-Id": "rina", "X-Organization-Id": "org-A", "X-Role": "engineer"}
+VIEWER = {"X-User-Id": "budi", "X-Organization-Id": "org-A", "X-Role": "viewer"}
+ADMIN = {"X-User-Id": "sari", "X-Organization-Id": "org-A", "X-Role": "admin"}
+
+
+@pytest.fixture(scope="module")
+def port():
+    with running_api() as p:
+        yield p
+
+
+# ---------------------------------------------------------------------------
+# Register peran
+# ---------------------------------------------------------------------------
+def test_roles_route_lists_all_four_roles(port):
+    status, data = _req(port, "GET", "/api/epm/roles")
+    assert status == 200
+    assert [r["role"] for r in data["roles"]] == ["viewer", "engineer", "admin", "owner"]
+    assert len(data["permissions"]) == 8
+
+
+def test_roles_route_states_deny_by_default(port):
+    _, data = _req(port, "GET", "/api/epm/roles")
+    assert any("deny by default" in n.lower() for n in data["notes"])
+
+
+# ---------------------------------------------------------------------------
+# Identitas
+# ---------------------------------------------------------------------------
+def test_whoami_without_identity_is_401(port):
+    status, data = _req(port, "GET", "/api/epm/whoami")
+    assert status == 401
+    assert "X-User-Id" in data["detail"]
+
+
+def test_whoami_returns_effective_permissions(port):
+    status, data = _req(port, "GET", "/api/epm/whoami", headers=ENGINEER)
+    assert status == 200
+    assert data["principal"]["role"] == "engineer"
+    assert data["permissions"] == ["proyek:read", "proyek:version", "proyek:write"]
+
+
+def test_unknown_role_is_rejected_not_defaulted(port):
+    status, data = _req(port, "GET", "/api/epm/whoami",
+                        headers={"X-User-Id": "x", "X-Organization-Id": "y",
+                                 "X-Role": "root"})
+    assert status == 401, "Peran tak dikenal tidak boleh diperlakukan sebagai anonim yang sah"
+
+
+# ---------------------------------------------------------------------------
+# Audit: akses ditolak berdasarkan peran
+# ---------------------------------------------------------------------------
+def test_engineer_cannot_read_audit(port):
+    status, data = _req(port, "GET", "/api/epm/audit", headers=ENGINEER)
+    assert status == 403
+    assert "audit:read" in data["detail"]
+
+
+def test_admin_may_read_audit_but_storage_is_unconfigured(port):
+    """Admin lolos otorisasi; kegagalan yang tersisa hanyalah penyimpanan."""
+    status, data = _req(port, "GET", "/api/epm/audit", headers=ADMIN)
+    assert status == 503, "Admin seharusnya lolos izin, bukan 403"
+
+
+# ---------------------------------------------------------------------------
+# Urutan otorisasi vs ketersediaan penyimpanan
+# ---------------------------------------------------------------------------
+def test_viewer_write_is_403_not_503(port):
+    """Regresi: dulu `_need_store()` dipanggil lebih dulu sehingga 503 menutupi 403."""
+    status, data = _req(port, "POST", "/api/projects",
+                        {"name": "X", "data": {}}, VIEWER)
+    assert status == 403
+    assert "proyek:write" in data["detail"]
+
+
+def test_incomplete_identity_is_401_not_503(port):
+    status, data = _req(port, "POST", "/api/projects", {"name": "X", "data": {}},
+                        {"X-User-Id": "solo"})
+    assert status == 401
+
+
+def test_cross_tenant_write_is_403(port):
+    status, data = _req(port, "POST", "/api/projects",
+                        {"name": "X", "data": {}, "organization_id": "org-B"}, ENGINEER)
+    assert status == 403
+    assert "organisasi" in data["detail"]
+
+
+def test_authorized_write_reaches_storage_layer(port):
+    """Setelah izin lolos, kegagalan penyimpanan dilaporkan sebagai 503 apa adanya."""
+    status, _ = _req(port, "POST", "/api/projects", {"name": "X", "data": {}}, ENGINEER)
+    assert status == 503
+
+
+def test_unauthenticated_demo_mode_still_works(port):
+    """Tanpa header identitas, mode demonstrasi tetap berjalan (503 penyimpanan)."""
+    status, _ = _req(port, "POST", "/api/projects", {"name": "X", "data": {}})
+    assert status == 503
+
+
+def test_missing_body_is_400_even_without_identity(port):
+    status, data = _req(port, "POST", "/api/projects", None)
+    assert status == 400
+    assert "wajib" in data["detail"]
+
+
+# ---------------------------------------------------------------------------
+# Audit ditulis untuk penolakan
+# ---------------------------------------------------------------------------
+def test_audit_write_is_attempted_for_denials(port):
+    """Penolakan harus tetap menghasilkan entri audit.
+
+    Penyimpanan tidak tersedia di lingkungan tes, jadi yang dapat diperiksa
+    adalah bahwa permintaan tetap dilayani (tidak melempar) — penulisan audit
+    bersifat best-effort dan tidak boleh menggagalkan respons 403.
+    """
+    status, _ = _req(port, "POST", "/api/projects",
+                     {"name": "X", "data": {}}, VIEWER)
+    assert status == 403

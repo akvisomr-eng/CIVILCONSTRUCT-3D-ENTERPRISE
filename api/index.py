@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_li
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import concrete, demo_projects, geotech, sections, standards, steel, terrain  # noqa: E402
+from cengine import concrete, demo_projects, geotech, hydraulics, rbac, sections, standards, steel, terrain  # noqa: E402
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -326,6 +326,140 @@ def _geotech_lateral(_p, _q, _b, body):
     return 200, res
 
 
+# ---- hidraulika ----
+@route("POST", "api/hydraulics/capacity")
+def _hyd_capacity(_p, _q, _b, body):
+    """Kapasitas debit saluran (Manning)."""
+    return 200, _design_result(hydraulics.manning_capacity, body, ["shape", "n", "slope", "depth"])
+
+
+@route("POST", "api/hydraulics/normal-depth")
+def _hyd_normal(_p, _q, _b, body):
+    """Kedalaman normal untuk debit tertentu (bisection pada Manning)."""
+    return 200, _design_result(hydraulics.normal_depth, body, ["shape", "Q", "n", "slope"])
+
+
+@route("POST", "api/hydraulics/critical-depth")
+def _hyd_critical(_p, _q, _b, body):
+    """Kedalaman kritis (Fr = 1)."""
+    return 200, _design_result(hydraulics.critical_depth, body, ["shape", "Q"])
+
+
+@route("POST", "api/hydraulics/culvert")
+def _hyd_culvert(_p, _q, _b, body):
+    """Kapasitas gorong-gorong: kontrol inlet dan outlet."""
+    return 200, _design_result(
+        hydraulics.culvert_capacity, body,
+        ["diameter", "length", "inlet_invert", "outlet_invert", "headwater"])
+
+
+@route("POST", "api/hydraulics/runoff")
+def _hyd_runoff(_p, _q, _b, body):
+    """Debit puncak metode rasional."""
+    return 200, _design_result(hydraulics.rational_peak_flow, body, ["C", "intensity_mm_h", "area_ha"])
+
+
+@route("POST", "api/hydraulics/detention")
+def _hyd_detention(_p, _q, _b, body):
+    """Volume tampungan kolam retensi."""
+    return 200, _design_result(hydraulics.detention_volume, body, ["inflow_peak", "outflow_peak", "duration_h"])
+
+
+@route("POST", "api/hydraulics/tc")
+def _hyd_tc(_p, _q, _b, body):
+    """Waktu konsentrasi Kirpich (jam)."""
+    return 200, _design_result(hydraulics.time_of_concentration_kirpich, body, ["length_km", "slope"])
+
+
+# ---- manajemen proyek perusahaan (EPM) ----
+
+
+IDENTITY_HEADERS = ("x-user-id", "x-organization-id", "x-role")
+
+
+def _identity_headers_present(headers) -> bool:
+    """True bila klien MENGIRIM header identitas (walau tidak lengkap).
+
+    Ini membedakan "mode demonstrasi tanpa identitas" dari "klien mencoba
+    login tetapi headernya salah". Yang kedua harus 401, bukan diperlakukan
+    sebagai anonim yang boleh menulis.
+    """
+    if not headers:
+        return False
+    lowered = {str(k).lower() for k, _ in headers.items()}
+    return any(h in lowered for h in IDENTITY_HEADERS)
+
+
+def _principal(headers):
+    """Identitas dari header; None berarti anonim."""
+    return rbac.principal_from_headers(headers or {})
+
+
+def _authorize(headers, permission, *, entity="proyek", entity_id=None, action=None):
+    """Tegakkan izin dan tulis jejak audit untuk percobaan yang ditolak.
+
+    Penolakan tetap dicatat: percobaan akses yang gagal justru informasi
+    keamanan yang paling berguna.
+    """
+    principal = _principal(headers)
+    try:
+        rbac.require(principal, permission)
+    except rbac.Forbidden as e:
+        _audit(principal, action or f"{permission}:ditolak", entity, entity_id,
+               f"ditolak: {e}")
+        raise ApiError(403, str(e))
+    return principal
+
+
+def _audit(principal, action, entity, entity_id=None, detail=None):
+    """Tulis satu entri audit. Kegagalan audit tidak menggagalkan operasi."""
+    if hasattr(store, "write_audit"):
+        row = rbac.audit_event(principal, action, entity, entity_id, detail).as_row()
+        store.write_audit([row])
+    return True
+
+
+@route("GET", "api/epm/roles")
+def _epm_roles(_p, _q, _b, _body):
+    """Daftar peran dan izin yang dikenal — untuk ditampilkan di UI."""
+    return 200, {
+        "roles": [
+            {"role": role, "permissions": rbac.permissions_for(role)}
+            for role in ("viewer", "engineer", "admin", "owner")
+        ],
+        "permissions": sorted(rbac.PERMISSIONS),
+        "notes": [
+            "Deny by default: izin di luar daftar ini selalu ditolak.",
+            "Identitas dikirim lewat header X-User-Id, X-Organization-Id, X-Role.",
+            "Admin tidak dapat mengubah organisasi; hanya owner.",
+        ],
+    }
+
+
+@route("GET", "api/epm/whoami")
+def _epm_whoami(_p, _q, headers, _body):
+    """Identitas pelaku menurut header, beserta izin efektifnya."""
+    principal = _principal(headers)
+    if principal is None:
+        raise ApiError(401, "Identitas tidak lengkap: kirim X-User-Id, X-Organization-Id, dan X-Role yang sah")
+    return 200, {
+        "principal": principal.as_dict(),
+        "permissions": sorted(principal.permissions()),
+    }
+
+
+@route("GET", "api/epm/audit")
+def _epm_audit(_p, q, headers, _body):
+    """Jejak audit organisasi pelaku. Perlu izin audit:read."""
+    principal = _authorize(headers, "audit:read", entity="audit")
+    limit = int((q.get("limit", ["100"])[0]) or 100)
+    try:
+        rows = store.list_audit(principal.organization_id, limit)
+    except RuntimeError as e:
+        raise ApiError(503, str(e))
+    return 200, clean(rows)
+
+
 # ---- standar ----
 @route("GET", "api/standards")
 def _standards(_p, _q, _b, _body):
@@ -381,14 +515,43 @@ def _projects(_p, q, _b, _body):
 
 
 @route("POST", "api/projects")
-def _project_create(_p, _q, _b, body):
-    _need_store()
+def _project_create(_p, _q, headers, body):
+    """Buat proyek. Bila identitas dikirim, izin DAN tenant ditegakkan.
+
+    Tanpa header identitas, perilaku lama (mode demonstrasi `owner=demo`)
+    dipertahankan — tetapi header yang ADA namun tidak sah tidak pernah
+    diperlakukan sebagai pengguna anonim yang boleh menulis.
+    """
     if not body or not body.get("name") or body.get("data") is None:
         raise ApiError(400, "name dan data wajib diisi")
-    return 200, store.create_project(
+
+    raw_identity = bool(_identity_headers_present(headers))
+    principal = _principal(headers)
+    if raw_identity and principal is None:
+        raise ApiError(401, "Header identitas tidak sah: periksa X-User-Id, "
+                            "X-Organization-Id, dan X-Role")
+    if principal is not None:
+        principal = _authorize(headers, "proyek:write", action="proyek:create")
+        owner = principal.user_id
+        org = principal.organization_id
+        requested_org = (body.get("organization_id") or "").strip()
+        if requested_org and requested_org != org:
+            raise ApiError(403, "organization_id tidak boleh berbeda dari organisasi pelaku")
+    else:
+        owner = body.get("owner", "demo")
+        org = (body.get("organization_id") or "demo").strip() or "demo"
+
+    # Ketersediaan penyimpanan diperiksa SETELAH otorisasi: kegagalan
+    # konfigurasi tidak boleh menyamarkan penolakan 403/401.
+    _need_store()
+    row = store.create_project(
         body["name"], body["data"],
-        dimension=body.get("dimension", "2D"), owner=body.get("owner", "demo"),
+        dimension=body.get("dimension", "2D"), owner=owner,
+        organization_id=org,
     )
+    _audit(principal, "proyek:create", "proyek", row.get("id"),
+           f"dibuat oleh {owner} di {org}")
+    return 200, row
 
 
 @route("GET", "api/projects/{pid}")
@@ -422,10 +585,23 @@ def _project_version(p, _q, _b, body):
 
 
 @route("DELETE", "api/projects/{pid}")
-def _project_delete(p, _q, _b, _body):
+def _project_delete(p, _q, headers, _body):
+    principal = _principal(headers)
+    if _identity_headers_present(headers) and principal is None:
+        raise ApiError(401, "Header identitas tidak sah")
+    if principal is not None:
+        principal = _authorize(headers, "proyek:delete", entity_id=p["pid"],
+                               action="proyek:delete")
+        row = store.get_project(p["pid"])
+        row_org = (row or {}).get("organization_id")
+        if row and row_org and row_org != principal.organization_id:
+            _audit(principal, "proyek:delete:ditolak", "proyek", p["pid"],
+                   "proyek milik organisasi lain")
+            raise ApiError(403, "Proyek milik organisasi lain")
     _need_store()
     if not store.delete_project(p["pid"]):
         raise ApiError(404, "Proyek tidak ditemukan atau gagal dihapus")
+    _audit(principal, "proyek:delete", "proyek", p["pid"])
     return 200, {"deleted": p["pid"]}
 
 
