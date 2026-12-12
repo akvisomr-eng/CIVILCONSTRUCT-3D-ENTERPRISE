@@ -43,18 +43,30 @@ def configured() -> bool:
     return bool(url and key)
 
 
+def _headers(key: str) -> Dict[str, str]:
+    """Susun header PostgREST yang benar untuk kedua jenis kunci Supabase.
+
+    - Kunci JWT (legacy ``anon``/``service_role``) dipakai sebagai Bearer token.
+    - Kunci baru ``sb_publishable_...``/``sb_secret_...`` BUKAN JWT; hanya
+      dikirim lewat header ``apikey``. Mengirimnya sebagai Bearer ditolak.
+    """
+    headers = {
+        "apikey": key,
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    if key.count(".") == 2 and key.startswith("ey"):
+        headers["Authorization"] = f"Bearer {key}"
+    return headers
+
+
 def _request(method: str, path: str, body: Any = None, extra: Dict[str, str] | None = None):
     url, key = _cfg()
     if not url or not key:
         raise RuntimeError("Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_ANON_KEY)")
 
     data = None
-    headers = {
-        "apikey": key,
-        "Authorization": f"Bearer {key}",
-        "Content-Type": "application/json",
-        "Accept": "application/json",
-    }
+    headers = _headers(key)
     if extra:
         headers.update(extra)
     if body is not None:
@@ -68,6 +80,11 @@ def _request(method: str, path: str, body: Any = None, extra: Dict[str, str] | N
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace")[:400]
         raise RuntimeError(f"Supabase {e.code}: {detail}") from e
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Supabase tidak dapat dijangkau: {e.reason}") from e
+    except OSError as e:
+        # Termasuk ssl.SSLZeroReturnError saat koneksi diputus di tengah handshake
+        raise RuntimeError(f"Koneksi Supabase terputus: {e}") from e
 
 
 def _now() -> str:
@@ -172,7 +189,11 @@ def delete_project(pid: str) -> bool:
 
 
 def health() -> Dict[str, Any]:
-    """Pemeriksaan nyata: apakah tabel proyek dapat dibaca."""
+    """Pemeriksaan nyata: apakah tabel proyek dapat dibaca.
+
+    Status dibedakan agar dapat ditindaklanjuti, bukan sekadar 'error':
+    kunci ditolak (401/403), tabel belum ada (404), atau galat lain.
+    """
     if not configured():
         return {
             "backend": "none",
@@ -188,4 +209,21 @@ def health() -> Dict[str, Any]:
             "probe_rows": len(rows),
         }
     except RuntimeError as e:
-        return {"backend": "supabase-postgrest", "status": "error", "detail": str(e)[:300]}
+        msg = str(e)
+        if msg.startswith("Supabase 401") or msg.startswith("Supabase 403"):
+            status = "key_rejected"
+            hint = "Kunci API ditolak. Pastikan memakai kunci publishable/anon yang benar untuk proyek ini."
+        elif msg.startswith("Supabase 404"):
+            status = "table_missing"
+            hint = "Tabel 'projects' belum ada. Jalankan supabase/migrations/0001_init.sql."
+        else:
+            status = "error"
+            hint = "Periksa SUPABASE_URL dan konektivitas jaringan function."
+        return {
+            "backend": "supabase-postgrest",
+            "status": status,
+            "detail": msg[:300],
+            "hint": hint,
+            "schema_file": "supabase/migrations/0001_init.sql",
+        }
+

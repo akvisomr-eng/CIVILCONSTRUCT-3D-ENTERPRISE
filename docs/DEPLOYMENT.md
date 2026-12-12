@@ -1,0 +1,189 @@
+# Panduan Deploy — GitHub, Supabase, Vercel
+
+Dokumen ini mencatat **apa yang benar-benar terpasang**, apa yang sudah
+terverifikasi, dan apa yang belum. Status kejujuran lebih penting daripada
+klaim keberhasilan.
+
+---
+
+## 1. Ringkasan status
+
+| Lapisan | Status | Keterangan |
+|---|---|---|
+| GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
+| Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
+| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`, production `READY` + `PROMOTED` |
+| API di Vercel | **Terpasang, diuji lokal** | `api/index.py`, runtime Python, 18 rute, mesin `cengine` ikut dibundel |
+| API ↔ Supabase | **Belum diverifikasi end-to-end** | Callback PostgREST belum pernah dijalankan dari function Vercel (lihat §6) |
+
+---
+
+## 2. URL
+
+| Tujuan | URL |
+|---|---|
+| Aplikasi (production) | `https://civilconstruct-3d-enterprise-akvisio-autohost.vercel.app` |
+| Alias branch | `https://civilconstruct-3d-enterprise-git-arena-dabf9f-akvisio-autohost.vercel.app` |
+| API health | `https://civilconstruct-3d-enterprise-akvisio-autohost.vercel.app/api/health` |
+| Supabase REST | `https://wvncqscywrhjznxbrxdj.supabase.co/rest/v1/` |
+| Dasbor Vercel | `https://vercel.com/akvisio-autohost/civilconstruct-3d-enterprise` |
+
+> Catatan: dua URL `vercel.app` di atas adalah alamat deployment dan alias
+> branch. Ini **bukan** domain kustom.
+
+---
+
+## 3. Arsitektur deploy
+
+```
+Browser
+   │  same-origin fetch("/api/…")   ← packages/web/src/lib/api.ts: API = ""
+   ▼
+Vercel (iad1)
+   ├── Static: packages/web/dist        (Vite build, 635 modul)
+   └── Function: api/index.py           (Python 3.12, numpy + scipy)
+           │  HTTP REST + apikey header
+           ▼
+     Supabase PostgREST  →  tabel public.projects (JSONB)
+```
+
+**Mengapa REST, bukan koneksi Postgres langsung.** Function serverless tidak
+bisa memakai connection string berisi password tanpa membocorkan rahasia dan
+tanpa menghabiskan koneksi; PostgREST sudah tersedia di setiap proyek Supabase
+dan cukup memakai kunci API.
+
+**Mengapa mesin numerik di dalam repo API.** `api/_lib/engine/cengine/` adalah
+salinan `packages/engineering-core/cengine/`. Vercel hanya memasang dependensi
+Python dari `api/requirements.txt` dan hanya membawa berkas yang dirujuk
+`includeFiles` di `vercel.json`, sehingga mesin harus berada di dalam `api/`.
+
+---
+
+## 4. Kunci dan variabel lingkungan
+
+| Variabel | Nilai | Dipakai oleh | Aman untuk frontend? |
+|---|---|---|---|
+| `SUPABASE_URL` | `https://wvncqscywrhjznxbrxdj.supabase.co` | function | ya |
+| `SUPABASE_ANON_KEY` | kunci legacy `anon` (JWT) | function | ya (peran `anon`, dibatasi RLS) |
+
+Keduanya disimpan sebagai **encrypted env var** pada target
+`production`, `preview`, dan `development`.
+
+**Aturan yang tidak boleh dilanggar:**
+
+- `service_role` dan `sb_secret_…` **tidak pernah** ditaruh di repo, di bundle
+  frontend, atau di env var yang dapat dibaca klien. Kunci itu melewati RLS.
+- Frontend **tidak** memakai Supabase secara langsung (`grep supabase` di
+  `packages/web/src` kosong). Seluruh akses data lewat `/api/*`, sehingga
+  kunci hanya hidup di sisi server.
+
+**Mengapa kunci legacy `anon` (JWT), bukan `sb_publishable_…`.** PostgREST pada
+proyek ini memverifikasi kunci JWT. Kunci `sb_publishable_…` bukan JWT dan
+belum tentu diterima bila dikirim tanpa token pendamping. `api/_lib/store.py`
+menangani keduanya: `apikey` selalu dikirim, `Authorization: Bearer` hanya
+untuk kunci berformat JWT.
+
+---
+
+## 5. Basis data
+
+Migrasi: `supabase/migrations/0001_init.sql` (juga dieksekusi lewat tool
+migrasi Supabase, nama migrasi `init_projects_and_audit`).
+
+| Tabel | Isi |
+|---|---|
+| `public.projects` | `id`, `name`, `owner`, `dimension`, `data` (jsonb), `version`, `parent_id`, `created_at`, `updated_at` |
+| `public.audit_log` | `id`, `actor`, `action`, `entity`, `entity_id`, `detail` (jsonb), `created_at` |
+
+- **RLS aktif** pada kedua tabel.
+- Kebijakan `projects demo access` — peran `anon`, `authenticated`, semua
+  perintah. Ini **mode demonstrasi**: siapa pun yang punya URL dan kunci dapat
+  membaca/menulis. Ganti dengan kebijakan berbasis `auth.uid()` sebelum dipakai
+  multi-pengguna sungguhan.
+- Indeks: `(owner, updated_at desc)`, `name`, `parent_id`, dan GIN pada `data`.
+- Pemicu `projects_touch_updated_at` memperbarui `updated_at` otomatis.
+- `audit_log` bersifat append-only dari sisi kebijakan (insert + select).
+
+Terverifikasi dengan query: 16 kolom pada 2 tabel, `relrowsecurity = true`,
+3 kebijakan untuk peran `anon`.
+
+---
+
+## 6. Batasan yang harus dinyatakan terbuka
+
+1. **Callback PostgREST belum diuji end-to-end.** Sandbox pengembangan tidak
+   memiliki jalur HTTPS ke `*.supabase.co`; setiap percobaan gagal di lapisan
+   TLS sebelum mencapai PostgREST. Karena itu status `storage` pada
+   `/api/health` di deployment **belum dapat dipastikan**. Jika hasilnya
+   `key_rejected` atau `table_missing`, lihat §7.
+2. **Integrasi GitHub di Vercel tidak tersedia** untuk akun ini
+   (`To link a GitHub repository, you need to install the GitHub integration
+   first`). Deploy dilakukan lewat API deploy GitHub-pinned, bukan auto-deploy
+   saat push. **Push berikutnya tidak otomatis membangun ulang.**
+3. **Tidak ada auto-deploy.** Setiap rilis perlu `create_deployment` dengan
+   `git_source` menunjuk commit yang diinginkan.
+4. **Satu deployment percobaan berstatus ERROR** (`dpl_WBjBMDc6…`,
+   `missing_lock_file`) sejak sebelum deploy Git berhasil. Itu deploy uji
+   berbasis file, bukan deploy produksi. Produksi aktif adalah
+   `dpl_AxCM9vsTKviWeKMvBgeHhY5ADQnF`.
+5. **Deployment berumur 30 hari** menurut pengaturan akun
+   (`deploymentExpiration.expirationDays: 30`).
+6. **Region tunggal `iad1`.** Latensi dari Indonesia tinggi; Supabase berada di
+   `ap-northeast-1`. Function dapat dipindah dengan
+   `"regions": ["sin1"]` bila perlu.
+7. **Bundle frontend 1,15 MB** (325 kB gzip) karena three.js dimuat utuh.
+   Vercel memberi peringatan ukuran chunk; ini belum dioptimalkan.
+8. **`memory` pada `vercel.json` diabaikan** karena penagihan Active CPU —
+   sudah dihapus agar tidak menyesatkan.
+
+---
+
+## 7. Diagnosa
+
+Periksa `/api/health`:
+
+```json
+{ "status": "ok",
+  "storage": { "backend": "supabase-postgrest", "status": "ok", "probe_rows": 0 } }
+```
+
+| Nilai `storage.status` | Arti | Tindakan |
+|---|---|---|
+| `ok` | Tabel terbaca | tidak ada |
+| `unconfigured` | `SUPABASE_URL` / `SUPABASE_ANON_KEY` kosong | set env var, deploy ulang |
+| `key_rejected` | 401/403 dari PostgREST | ganti ke kunci `anon` JWT proyek ini |
+| `table_missing` | 404 | jalankan `0001_init.sql` |
+| `error` | galat jaringan lain | periksa `detail` dan `hint` |
+
+Setelah mengubah env var, **deploy ulang** — env tidak berlaku surut pada
+deployment yang sudah jadi.
+
+---
+
+## 8. Perintah yang berguna
+
+```bash
+# verifikasi lokal penuh
+make test            # pytest cengine
+make smoke           # 51 asersi UI (jsdom)
+make print-check     # 21 asersi Pusat Cetak
+make build           # tsc + vite build
+
+# uji handler serverless tanpa Vercel
+cd api && python3 -m http.server 8100   # atau jalankan api/index.py lewat WSGI adapter
+
+# status repo
+git log --oneline -5
+git status --short
+```
+
+---
+
+## 9. Yang masih terbuka
+
+- Verifikasi `/api/health` di production (butuh akses jaringan ke domain Vercel).
+- Pasang integrasi GitHub di Vercel agar push memicu deploy otomatis.
+- Ganti kebijakan RLS `anon` dengan kebijakan berbasis pengguna sebelum rilis
+  nyata.
+- Perbaiki judul SNI 1726/1727 yang tertukar di `cengine/standards.py`.
+- Optimasi ukuran bundle (code-split three.js).

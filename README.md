@@ -68,6 +68,22 @@ packages/
 a project is stored as `{ model, demoId, result }` and survives save, reopen and
 version bump.
 
+### Cloud deployment
+
+The same codebase also runs as a serverless deployment:
+
+```
+api/index.py            Vercel Python function — full /api/* router (18 routes)
+api/_lib/engine/        Copy of cengine, bundled so the solver runs on Vercel
+api/_lib/store.py       Project storage via Supabase PostgREST
+supabase/migrations/    projects + audit_log, RLS, indexes, triggers
+vercel.json             Vite build, static dist, SPA rewrite, function config
+```
+
+Status, URLs, secrets policy and **open limitations** are documented in
+[`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). That file is the single source of
+truth for what is verified and what is not.
+
 ---
 
 ## Quick start
