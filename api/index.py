@@ -20,9 +20,10 @@ from urllib.parse import parse_qs, urlparse
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_lib", "engine"))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_lib"))
 
-import numpy as np  # noqa: E402
+import numpy as np
+from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import demo_projects, sections, standards, terrain  # noqa: E402
+from cengine import concrete, demo_projects, geotech, sections, standards, steel, terrain  # noqa: E402
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -40,7 +41,17 @@ class ApiError(Exception):
 
 
 def clean(v: Any) -> Any:
-    """Ubah numpy scalar/array menjadi tipe JSON biasa."""
+    """Ubah numpy scalar/array dan dataclass menjadi tipe JSON biasa.
+
+    Dataclass perlu ditangani eksplisit: tanpa ini, objek seperti `Check`
+    dari modul desain akan diserialisasi menjadi string repr, sehingga klien
+    menerima teks bukan struktur data.
+    """
+    if is_dataclass(v) and not isinstance(v, type):
+        # Hormati `as_dict()` bila ada: ia dapat memuat properti turunan
+        # seperti `ratio`, yang tidak terlihat oleh `asdict()`.
+        custom = getattr(v, "as_dict", None)
+        return clean(custom() if callable(custom) else asdict(v))
     if isinstance(v, dict):
         return {k: clean(x) for k, x in v.items()}
     if isinstance(v, (list, tuple)):
@@ -235,6 +246,84 @@ def _section_compute(_p, _q, _b, body):
         "Iy_mm4": p.Iy, "J_mm4": p.J, "Sz_mm3": p.Sz, "Sy_mm3": p.Sy,
         "rz_mm": p.rz, "ry_mm": p.ry, "weight_kg_m": p.weight_per_m,
     })
+
+
+# ---- desain sesuai standar ----
+
+
+def _design_body(body, required):
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    missing = [k for k in required if k not in body]
+    if missing:
+        raise ApiError(400, f"Field wajib belum ada: {', '.join(missing)}")
+    return body
+
+
+def _design_result(fn, body, required):
+    _design_body(body, required)
+    try:
+        return clean(fn(**body))
+    except TypeError as e:
+        raise ApiError(400, f"Argumen tidak sesuai: {e}")
+    except ValueError as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/design/steel")
+def _design_steel(_p, _q, _b, body):
+    """Pemeriksaan baja SNI 1729:2020 (D2/E3/F2/G2)."""
+    res = _design_result(steel.design_member, body, ["Fy", "Fu", "Ag", "Sx", "Zx", "Iy", "ry", "r", "Lc", "Lb", "Aw", "h", "tw"])
+    return 200, res
+
+
+@route("POST", "api/design/concrete")
+def _design_concrete(_p, _q, _b, body):
+    """Desain balok beton SNI 2847:2019 (22.2 lentur, 22.5 geser)."""
+    res = _design_result(concrete.design_beam, body, ["fc", "fy", "b", "h", "cover", "bar_diameter", "n_bars"])
+    return 200, res
+
+
+@route("POST", "api/design/punching")
+def _design_punching(_p, _q, _b, body):
+    """Geser pons SNI 2847:2019 (22.6)."""
+    res = _design_result(concrete.punching_shear, body, ["fc", "d", "b1", "b2"])
+    return 200, res
+
+
+@route("POST", "api/geotech/bearing")
+def _geotech_bearing(_p, _q, _b, body):
+    """Daya dukung dangkal Terzaghi (1943)."""
+    res = _design_result(geotech.bearing_capacity_terzaghi, body, ["c", "phi_deg", "gamma", "B", "Df"])
+    return 200, res
+
+
+@route("POST", "api/geotech/settlement")
+def _geotech_settlement(_p, _q, _b, body):
+    """Penurunan elastis pondasi."""
+    res = _design_result(geotech.elastic_settlement, body, ["q", "B", "Es"])
+    return 200, res
+
+
+@route("POST", "api/geotech/slope")
+def _geotech_slope(_p, _q, _b, body):
+    """Stabilitas lereng tak hingga."""
+    res = _design_result(geotech.infinite_slope_fs, body, ["beta_deg", "phi_deg"])
+    return 200, res
+
+
+@route("POST", "api/geotech/pile")
+def _geotech_pile(_p, _q, _b, body):
+    """Kapasitas tiang tunggal dari tahanan satuan yang diberikan pengguna."""
+    res = _design_result(geotech.pile_capacity_single, body, ["diameter", "length", "skin_friction", "end_bearing"])
+    return 200, res
+
+
+@route("POST", "api/geotech/lateral")
+def _geotech_lateral(_p, _q, _b, body):
+    """Tekanan tanah lateral Rankine."""
+    res = _design_result(geotech.lateral_earth_pressure, body, ["phi_deg", "gamma", "H"])
+    return 200, res
 
 
 # ---- standar ----

@@ -194,7 +194,7 @@ check(
 );
 check("no invented SNI 1726:2018 edition", !/1726:2018/i.test(text()));
 
-console.log("\n[9] Project persistence round-trip through the UI");
+console.log("\n[9] Project persistence round-trip through the UI (butuh Supabase)");
 window.prompt = () => "Smoke Test Project";
 window.confirm = () => true;
 const saveBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Simpan proyek baru");
@@ -202,6 +202,13 @@ saveBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(1500);
 check("project save confirmed", /Proyek tersimpan: 'Smoke Test Project'/.test(text()));
 const listJson = await (await fetch(`${API_BASE}/api/projects/`)).json();
+// Bila penyimpanan belum dikonfigurasi, endpoint menjawab objek galat, bukan
+// daftar. Dulu ini membuat skrip crash dengan "listJson.find is not a function"
+// sehingga seluruh bagian berikutnya (katalog, Pusat Cetak) tidak pernah diuji.
+if (!Array.isArray(listJson)) {
+  console.log(`  SKIP  project persisted in database — penyimpanan tidak tersedia: ${listJson?.detail ?? "tak diketahui"}`);
+  fails.push("project persistence (Supabase tidak tersedia)");
+} else {
 const saved = listJson.find((p) => p.name === "Smoke Test Project");
 check("project persisted in database", !!saved);
 if (saved) {
@@ -209,6 +216,7 @@ if (saved) {
   check("saved project embeds structural model", Array.isArray(full?.data?.model?.nodes) && full.data.model.nodes.length > 0);
   check("saved project embeds solver result", typeof full?.data?.result?.max_displacement === "number");
   await fetch(`${API_BASE}/api/projects/${saved.id}`, { method: "DELETE" });
+}
 }
 
 

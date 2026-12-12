@@ -83,18 +83,39 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
+        // Setiap sumber dimuat TERPISAH. Sebelumnya `Promise.all` dipakai, dan
+        // konsekuensinya satu kegagalan tunggal — misalnya penyimpanan proyek
+        // belum dikonfigurasi di deployment (503) — membatalkan seluruh
+        // bootstrap, sehingga pustaka demo, penampang, benchmark, dan standar
+        // ikut kosong meski layanannya sehat. Data yang gagal dimuat kini
+        // dilaporkan sendiri, sisanya tetap tampil.
+        const ambil = async <T,>(label: string, fn: () => Promise<T>, fallback: T): Promise<T> => {
+          try {
+            return await fn();
+          } catch (err) {
+            if (!cancelled) log("err", `${label} gagal dimuat: ${(err as Error).message}`);
+            return fallback;
+          }
+        };
         const [d, p, s, b, st] = await Promise.all([
-          api.demos(), api.projects(), api.sections(), api.benchmarks(), api.standards(),
+          ambil("Pustaka demonstrasi", api.demos, [] as Awaited<ReturnType<typeof api.demos>>),
+          ambil("Daftar proyek tersimpan", api.projects, [] as Awaited<ReturnType<typeof api.projects>>),
+          ambil("Pustaka penampang", api.sections, [] as Awaited<ReturnType<typeof api.sections>>),
+          ambil("Uji benchmark", api.benchmarks, null),
+          ambil("Register standar", api.standards, [] as Awaited<ReturnType<typeof api.standards>>),
         ]);
         if (cancelled) return;
-        setDemos(d); setProjects(p); setSections(s); setBench(b); setStandards(st);
+        setDemos(d); setProjects(p); setSections(s); setStandards(st);
         log("ok", `API terhubung · ${d.length} proyek demonstrasi · ${s.length} profil baja · ${st.length} standar terdaftar`);
-        log(b.all_passed ? "ok" : "err",
-          `Uji validasi solver: ${b.passed}/${b.count} benchmark analitik ${b.all_passed ? "LULUS" : "GAGAL"}`);
-        b.results.forEach((r) => {
-          log(r.passed ? "solver" : "err",
-            `  ${r.passed ? "LULUS" : "GAGAL"} ${r.name}: dihitung ${r.computed.toPrecision(6)} vs analitik ${r.expected.toPrecision(6)} (galat relatif ${(r.rel_error * 100).toFixed(4)}%)`);
-        });
+        if (b) {
+          setBench(b);
+          log(b.all_passed ? "ok" : "err",
+            `Uji validasi solver: ${b.passed}/${b.count} benchmark analitik ${b.all_passed ? "LULUS" : "GAGAL"}`);
+          b.results.forEach((r) => {
+            log(r.passed ? "solver" : "err",
+              `  ${r.passed ? "LULUS" : "GAGAL"} ${r.name}: dihitung ${r.computed.toPrecision(6)} vs analitik ${r.expected.toPrecision(6)} (galat relatif ${(r.rel_error * 100).toFixed(4)}%)`);
+          });
+        }
         if (p.length > 0) log("info", `${p.length} proyek tersimpan tersedia di penjelajah.`);
         log("info", "Selamat datang. Buka menu 'Ruang Kerja' untuk melihat 28 workspace dan statusnya.");
       } catch (e) {
