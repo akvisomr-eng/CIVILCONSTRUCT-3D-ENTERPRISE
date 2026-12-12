@@ -461,6 +461,14 @@ export const api = {
   pointcloudDemo: <T,>() => fetch(`${API}/api/pointcloud/demo/quality`).then(j<T>),
   copilotDemo: <T,>() => fetch(`${API}/api/copilot/demo`).then(j<T>),
 
+  seismicSpectrum: <T,>(sds: number, sd1: number, tl = 4.0, points = 40) =>
+    fetch(`${API}/api/seismic/spectrum?sds=${sds}&sd1=${sd1}&tl=${tl}&points=${points}`).then(j<T>),
+  seismicBaseShearStatic: <T,>(body: Record<string, number>) =>
+    fetch(`${API}/api/seismic/base-shear-static`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  seismicModalDemo: <T,>(sds: number, sd1: number, tl = 4.0, modes = 6) =>
+    fetch(`${API}/api/seismic/demo/modal?sds=${sds}&sd1=${sd1}&tl=${tl}&modes=${modes}`).then(j<T>),
+
   // ---- mutu (#25), K3 (#26), jadwal 4D (#19), fabrikasi (#18), biaya (#24), twin (#20) ----
   qualityInspection: () => fetch(`${API}/api/quality/inspection`).then(j<QcSummary>),
   hseHazards: () => fetch(`${API}/api/hse/hazards`).then(j<HazardRegister>),

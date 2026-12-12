@@ -33,6 +33,7 @@ import ConcreteWorkspace from "./components/ConcreteWorkspace";
 import ArWorkspace from "./components/ArWorkspace";
 import DroneWorkspace from "./components/DroneWorkspace";
 import CopilotWorkspace from "./components/CopilotWorkspace";
+import SeismicWorkspace from "./components/SeismicWorkspace";
 import StandardsWorkspace from "./components/StandardsWorkspace";
 import WorkspaceCatalog from "./components/WorkspaceCatalog";
 import PrintCenter from "./components/PrintCenter";
@@ -518,6 +519,7 @@ export default function App() {
             {view === "ar" && <ArWorkspace log={log} />}
             {view === "drone" && <DroneWorkspace log={log} />}
             {view === "copilot" && <CopilotWorkspace log={log} />}
+            {view === "seismic" && <SeismicWorkspace log={log} />}
             {view === "standards" && <StandardsWorkspace standards={standards} />}
 
             {view === "cetak" && (

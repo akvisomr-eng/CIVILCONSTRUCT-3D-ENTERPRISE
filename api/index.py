@@ -24,7 +24,7 @@ import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
 from cengine import (ar, bim, cad2d, concrete, copilot, cost, demo_projects, dxf, fabrication,  # noqa: E402
-                     geotech, hydraulics, ifc, pointcloud, quality, rbac, schedule4d,
+                     geotech, hydraulics, ifc, pointcloud, quality, rbac, schedule4d, seismic,
                      sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
@@ -918,6 +918,82 @@ def _cad_dxf_demo(_p, _q, _b, _body):
 def _cad_dxf_summary(_p, _q, _b, _body):
     """Rekap isi DXF contoh: jumlah entitas per jenis & layer (tanpa unduh)."""
     return 200, clean(dxf.dxf_summary(dxf.to_dxf(cad2d.demo_drawing())))
+
+
+# ---- desain seismik (#14 gempa) ----
+@route("GET", "api/seismic/spectrum")
+def _seismic_spectrum(_p, q, _b, _body):
+    """Kurva spektrum respons desain.
+
+    Query: sds, sd1, tl (opsional), points (opsional)
+    """
+    return 200, clean(seismic.design_spectrum_curve(
+        float(q.get("sds", ["1.0"])[0]),
+        float(q.get("sd1", ["0.6"])[0]),
+        tl=float(q.get("tl", ["4.0"])[0]),
+        points=int(q.get("points", ["40"])[0]),
+    ))
+
+
+@route("POST", "api/seismic/base-shear-static")
+def _seismic_static(_p, _q, _b, body):
+    """Geser dasar statik ekivalen V = Cs·W (Pasal 7.8.1.1)."""
+    return 200, _design_result(
+        seismic.base_shear_static, body, ["sds", "sd1", "R", "Ie", "W_kN"])
+
+
+@route("GET", "api/seismic/demo/modal")
+def _seismic_modal_demo(_p, q, _b, _body):
+    """Partisipasi modal rumah 2 lantai contoh + geser modal.
+
+    Query: sds, sd1, tl, modes
+    """
+    sds = float(q.get("sds", ["1.0"])[0])
+    sd1 = float(q.get("sd1", ["0.6"])[0])
+    tl = float(q.get("tl", ["4.0"])[0])
+    n_modes = int(q.get("modes", ["6"])[0])
+
+    model = demo_projects.demo_two_story_rc_house()
+    solver = DirectStiffnessSolver(model)
+    result = solver.solve_modal(num_modes=n_modes)
+    cons, _ = solver._constrained()
+    free = [i for i in range(solver.N) if i not in set(cons)]
+    modes = seismic.modal_participation(
+        result.mode_shapes, solver.node_ids, solver.idx, solver.ndof,
+        solver.M, free, model.dimension)
+
+    total_mass = modes[0]["total_mass"] if modes else 0.0
+    shear = {}
+    if total_mass > 0:
+        shear["x"] = seismic.modal_base_shear(
+            modes=modes, frequencies_hz=result.frequencies_hz,
+            total_mass=total_mass, sds=sds, sd1=sd1, tl=tl, direction="x")
+        if model.dimension != "2D":
+            shear["y"] = seismic.modal_base_shear(
+                modes=modes, frequencies_hz=result.frequencies_hz,
+                total_mass=total_mass, sds=sds, sd1=sd1, tl=tl, direction="y")
+
+    static = None
+    if total_mass > 0:
+        static = seismic.base_shear_static(
+            sds=sds, sd1=sd1, R=8.0, Ie=1.0, W_kN=total_mass * seismic.G, hn_m=6.0)
+
+    return 200, clean({
+        "model": {"id": model.id, "name": model.name, "dimension": model.dimension,
+                  "nodes": len(model.nodes), "members": len(model.members)},
+        "frequencies_hz": result.frequencies_hz,
+        "periods_s": [1.0 / f if f > 0 else None for f in result.frequencies_hz],
+        "total_mass": total_mass,
+        "modes": modes,
+        "modal_base_shear": shear,
+        "static_base_shear": static,
+        "notes": [
+            "Partisipasi modal memakai matriks massa solver, bukan massa nodal lumped. "
+            "Mencampur keduanya pernah menghasilkan ΣMeff > 100 %.",
+            "Model 2D hanya punya arah horizontal X; arah Y diberi porsi nol dengan keterangan.",
+            "Belum ada: spektrum situs MCER, kombinasi 100%/30%, torsi, CQC, riwayat waktu.",
+        ],
+    })
 
 
 # ---- impor IFC (#7 BIM) ----

@@ -653,7 +653,8 @@ Seluruh 28 workspace kini punya layar. Prinsip yang dipakai konsisten:
 | #9 Baja | Pilih profil → D2/E3/F2/G2 | `POST /api/design/steel`, `GET /api/sections/library` |
 | #10 Beton | Balok tulangan tunggal + geser | `POST /api/design/concrete` |
 | #11 Geoteknik | Daya dukung Terzaghi | `POST /api/geotech/bearing` |
-| #12 Pondasi | Telapak & tiang tunggal | `POST /api/geotech/bearing`, `/pile` |
+| #12 Pondasi | Telapak & pilar tunggal | `POST /api/geotech/bearing`, `/pile` |
+| #14 Gempa | Spektrum, geser dasar, partisipasi modal | `GET /api/seismic/spectrum`, `POST /api/seismic/base-shear-static`, `GET /api/seismic/demo/modal` |
 | #17 Hidraulik | Kapasitas Manning (rect/trap/circle) | `POST /api/hydraulics/capacity` |
 | #18 Fabrikasi | BBS + pemetaan potong stok | `GET /api/fabrication/demo/bbs`, `POST /api/fabrication/cut` |
 | #19 Jadwal 4D | CPM, kurva-S, histogram sumber daya | `GET /api/schedule/demo*` |
@@ -675,3 +676,27 @@ tetap berupa angka wajar.
 `Zx` (modulus plastis) **tidak** tersedia di library; layar meminta pengguna
 mengisinya dari tabel profil yang berlaku. Menyamakan `Zx = Sz` akan terlalu
 konservatif tanpa memberi tahu siapa pun.
+
+### Seismik (#14) — apa yang dihitung dan apa yang tidak
+
+`GET /api/seismic/spectrum?sds&sd1&tl&points` mengembalikan kurva SNI 1726:2019
+Pasal 6.4. Batas periode dihitung, bukan diterima: `T0 = 0,2·SD1/SDS`,
+`TS = SD1/SDS`. Di bawah `T0` kurva naik linear dari `0,4·SDS`; antara `T0` dan
+`TS` dataran pada `SDS`; di atas `TS` turun `SD1/T`, lalu `SD1·TL/T²` melewati
+`TL`.
+
+`POST /api/seismic/base-shear-static` menghitung `Cs = SDS/(R/Ie)` dengan batas
+bawah `0,044·SDS·Ie` dan `0,01`, lalu `V = Cs·W`. `W_kN` wajib — rute menolak
+permintaan tanpa berat seismik efektif alih-alih mengarang nilai.
+
+`GET /api/seismic/demo/modal` menjalankan analisis modal pada model contoh dan
+mengembalikan partisipasi massa serta geser dasar modal (SRSS). **Partisipasi
+memakai matriks massa solver.** Percobaan memakai massa nodal lumped bersama
+mode shape yang dinormalisasi massa pernah menghasilkan ΣMeff 140–162 %;
+bentuk yang benar adalah `(φᵀMι)²/(φᵀMφ)` dengan `M` dari solver. Model 2D
+hanya punya arah horizontal X — porsi arah Y dilaporkan nol dengan keterangan,
+karena indeks DOF 1 pada model 2D adalah perpindahan vertikal, bukan Y.
+
+Belum ada: amplifikasi situs (`Fa`/`Fv`) sehingga SDS/SD1 harus datang dari
+peta gempa yang berlaku, kombinasi dua arah 100 %/30 %, torsi bawaan & tak
+terduga, CQC, dan analisis riwayat waktu.

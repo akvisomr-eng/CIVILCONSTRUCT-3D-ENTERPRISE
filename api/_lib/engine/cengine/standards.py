@@ -31,11 +31,13 @@ REGISTRY: Dict[str, Standard] = {
         title="Tata cara perencanaan ketahanan gempa untuk struktur bangunan gedung dan nongedung",
         edition="2019 (SNI 1726:2019)", effective_date="2019",
         domain="Desain seismik (geser dasar, spektrum respons, simpangan)",
-        modules=["seismic", "load-combinations"],
-        reference_clauses="Bab 4-7, 11-17",
-        validation_status="planned",
-        notes="Revisi dari SNI 1726:2012. Alur respons spektrum dapat dikonfigurasi; "
-              "memerlukan edisi resmi untuk perancangan. Beban gravitasi ada di SNI 1727.",
+        modules=["seismic"],
+        reference_clauses="Pasal 6.4 (spektrum), 7.8.1 (geser dasar), 7.8.6 (simpangan)",
+        validation_status="partial",
+        notes="Spektrum respons desain, geser dasar statik ekivalen, partisipasi modal, "
+              "dan simpangan antar-lantai diimplementasikan (cengine.seismic). Belum ada: "
+              "spektrum situs MCER dengan amplifikasi, kombinasi dua arah 100%/30%, torsi "
+              "bawaan & tak terduga, CQC, dan riwayat waktu. Kombinasi beban belum ada modul.",
     ),
     "SNI 1727": Standard(
         code="SNI 1727",
@@ -87,8 +89,10 @@ REGISTRY: Dict[str, Standard] = {
     "IFC 4": Standard(
         code="IFC 4", title="Industry Foundation Classes (kelas fondasi industri) — skema data BIM", edition="IFC4 ADD2",
         effective_date="2018", domain="Interoperabilitas BIM",
-        modules=["ifc-import", "ifc-export"], reference_clauses="Schema IFC4",
-        validation_status="planned", notes="IFC-compatible data model is in place; import/export parsers planned.",
+        modules=["ifc-import"], reference_clauses="Schema IFC4",
+        validation_status="partial",
+        notes="Impor IFC4 STEP berjalan (gate cengine.ifc): profil swept solid, satuan, "
+              "elevasi lantai, bukaan dari void. Ekspor balik ke .ifc belum ada.",
     ),
 }
 

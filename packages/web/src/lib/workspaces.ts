@@ -28,6 +28,7 @@ export type CenterView =
   | "ar"
   | "drone"
   | "copilot"
+  | "seismic"
   | "cetak";
 
 export type WorkspaceStatus = "tersedia" | "sebagian" | "visualisasi" | "direncanakan";
@@ -373,10 +374,22 @@ export const WORKSPACES: Workspace[] = [
     nameEn: "Earthquake and Dynamic Simulation",
     group: "Struktur",
     status: "sebagian",
-    summary: "Hanya analisis modal (eigen) yang tersedia. Belum ada respons spektrum maupun riwayat waktu.",
-    done: ["Frekuensi alami & bentuk mode"],
-    gaps: ["Spektrum respons SNI 1726:2019", "Analisis riwayat waktu", "Animasi mode & drift antar lantai", "Akselerasi lantai"],
-    view: "results",
+    summary: "Spektrum respons SNI 1726:2019, geser dasar statik & modal, partisipasi massa, dan simpangan antar-lantai. Riwayat waktu belum ada.",
+    done: [
+      "Frekuensi alami & bentuk mode",
+      "Spektrum respons desain SNI 1726:2019 Pasal 6.4",
+      "Geser dasar statik ekivalen V = Cs·W (Pasal 7.8.1.1)",
+      "Partisipasi modal & geser dasar modal (SRSS)",
+      "Simpangan antar-lantai dengan batas 0,020/0,015·h",
+    ],
+    gaps: [
+      "Spektrum situs MCER dengan amplifikasi Fa/Fv",
+      "Kombinasi dua arah 100 %/30 % (Pasal 7.9.2.1)",
+      "Torsi bawaan & tak terduga (Pasal 7.8.4.3)",
+      "CQC untuk mode berdekatan",
+      "Analisis riwayat waktu",
+    ],
+    view: "seismic",
   },
   {
     no: 15,
