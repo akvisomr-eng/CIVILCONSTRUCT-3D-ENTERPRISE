@@ -24,7 +24,7 @@ import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
 from cengine import (ar, bim, cad2d, concrete, copilot, cost, demo_projects, dxf, fabrication,  # noqa: E402
-                     geotech, hydraulics, ifc, pointcloud, quality, rbac, schedule4d, seismic,
+                     epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, schedule4d, seismic,
                      sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
@@ -1309,6 +1309,87 @@ def _epm_whoami(_p, _q, headers, _body):
     }
 
 
+@route("GET", "api/epm/identity")
+def _epm_identity(_p, _q, headers, _body):
+    """Identitas pelaku DAN tingkat kepercayaannya.
+
+    Berbeda dari `/api/epm/whoami` yang hanya menyebut peran, rute ini
+    menyatakan apakah identitas itu benar-benar terverifikasi. Header tanpa
+    token dilaporkan `verified: false` supaya layar tidak menampilkan jaminan
+    keamanan yang tidak ada.
+    """
+    return 200, epm.identity_trust(headers).as_dict()
+
+
+@route("GET", "api/epm/members")
+@_forbidden_to_api_error
+def _epm_members(_p, _q, headers, _body):
+    """Anggota organisasi pelaku. Perlu izin anggota:read.
+
+    Penyimpanan anggota belum ada di basis data; rute ini menyatakan itu
+    secara eksplisit alih-alih mengembalikan daftar kosong yang tampak sah.
+    """
+    principal = _authorize(headers, "anggota:read", entity="anggota")
+    return 200, {
+        "organization_id": principal.organization_id,
+        "members": [],
+        "storage": "belum-tersedia",
+        "notes": [
+            "Tabel anggota organisasi belum ada di basis data; daftar ini "
+            "kosong karena belum tersimpan, bukan karena organisasinya kosong.",
+            "Tambahkan anggota lewat /api/epm/members saat penyimpanan siap; "
+            "validasinya sudah tersedia (cengine.epm.validate_member_input).",
+        ],
+    }
+
+
+@route("POST", "api/epm/members")
+@_forbidden_to_api_error
+def _epm_member_add(_p, _q, headers, body):
+    """Validasi penambahan anggota. Gagal 503 selama penyimpanan belum ada.
+
+    Yang TIDAK dilakukan: menerima masukan lalu berpura-pura menyimpannya.
+    Validasi tetap dijalankan lebih dulu sehingga pengguna melihat kesalahan
+    masukannya, bukan pesan penyimpanan yang menutupinya.
+    """
+    principal = _authorize(headers, "anggota:write", entity="anggota", action="anggota:create")
+    body = body or {}
+    try:
+        clean_member = epm.validate_member_input(
+            user_id=body.get("user_id", ""),
+            role=body.get("role", ""),
+            organization_id=principal.organization_id,
+            existing=[m for m in (body.get("existing") or []) if isinstance(m, str)],
+        )
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    raise ApiError(
+        503,
+        f"Anggota {clean_member['user_id']} lolos validasi, tetapi penyimpanan "
+        "anggota belum ada di basis data. Tidak ada yang disimpan.",
+    )
+
+
+@route("GET", "api/epm/tenant-audit")
+@_forbidden_to_api_error
+def _epm_tenant_audit(_p, q, headers, _body):
+    """Periksa daftar entitas terhadap organisasi pelaku (perlu audit:read)."""
+    principal = _authorize(headers, "audit:read", entity="audit")
+    pid = (q.get("project_id", [""])[0] or "").strip()
+    rows = []
+    if pid:
+        try:
+            row = store.get_project(pid)
+        except RuntimeError as e:
+            raise ApiError(503, str(e))
+        if row is not None:
+            rows = [row]
+    try:
+        return 200, clean(epm.tenant_audit(rows, principal.organization_id))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+
+
 @route("GET", "api/epm/audit")
 @_forbidden_to_api_error
 def _epm_audit(_p, q, headers, _body):
@@ -1448,6 +1529,25 @@ def _project_get(p, _q, headers, _body):
     if row is None:
         raise ApiError(404, "Proyek tidak ditemukan")
     return 200, row
+
+
+@route("GET", "api/projects/{pid}/versions")
+@_forbidden_to_api_error
+def _project_versions(p, q, headers, _body):
+    """Riwayat versi satu proyek, terbaru terakhir.
+
+    Sebelum rute ini ada, versi hanya bisa DITULIS. Riwayat yang tidak dapat
+    dibaca bukan riwayat — pengguna tidak bisa kembali ke versi lama.
+    """
+    _guard_project(headers, "proyek:read", p["pid"])
+    _need_store()
+    limit = int((q.get("limit", ["50"])[0]) or 50)
+    if not hasattr(store, "list_versions"):
+        raise ApiError(501, "Penyimpanan ini tidak menyediakan riwayat versi")
+    try:
+        return 200, clean(store.list_versions(p["pid"], limit))
+    except RuntimeError as e:
+        raise ApiError(503, str(e))
 
 
 @route("PUT", "api/projects/{pid}")

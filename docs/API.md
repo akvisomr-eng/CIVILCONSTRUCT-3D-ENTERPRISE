@@ -720,3 +720,26 @@ Contoh terverifikasi: D=0,4 m, L=12 m, fs=30 kPa, qb=2.000 kPa, 2×2, s=1,2 m �
 η=0,7952; individual 2.238,3 kN vs blok 7.424,0 kN → menentukan individual,
 kapasitas izin 895,3 kN (SF 2,5). Penurunan grup dan distribusi beban per tiang
 belum diperiksa.
+
+### EPM (#01) — kejujuran identitas, bukan klaim keamanan
+
+`GET /api/epm/identity` mengembalikan peran **dan** tingkat kepercayaannya.
+Header `X-Role: owner` tanpa `Authorization: Bearer …` dilaporkan
+`verified: false` dengan `trust: "header-belum-terverifikasi"`. Itu bukan
+kehati-hatian berlebihan: siapa pun yang bisa menyetel header menjadi owner.
+Layar menampilkan tanda merah pada keadaan ini, bukan lencana hijau.
+
+`POST /api/epm/members` menjalankan validasi **sebelum** menyentuh penyimpanan:
+masukan salah → 400 dengan alasan masukan; masukan sah + tabel belum ada → 503
+yang menyatakan "tidak ada yang disimpan". Menerima masukan lalu membalas 200
+adalah kebohongan yang paling mudah dilakukan, dan tidak dilakukan di sini.
+
+`GET /api/projects/{pid}/versions` menutup celah yang lebih halus: versi selama
+ini hanya bisa **ditulis**. Riwayat yang tidak dapat dibaca bukan riwayat —
+pengguna tidak dapat kembali ke versi lama. Rantai diikuti lewat `parent_id`
+dan selalu dimulai dari akar (versi 1), bukan dari versi yang diminta.
+
+`GET /api/epm/tenant-audit?project_id=…` memeriksa entitas terhadap organisasi
+pelaku. Entitas **tanpa** `organization_id` dihitung pelanggaran — memperlakukannya
+sebagai milik bersama persis kebalikan dari deny-by-default. Rute ini menyatakan
+bahwa ia memeriksa daftar yang diberikan, bukan memindai seluruh basis data.

@@ -29,6 +29,7 @@ export type CenterView =
   | "drone"
   | "copilot"
   | "seismic"
+  | "epm"
   | "cetak";
 
 export type WorkspaceStatus = "tersedia" | "sebagian" | "visualisasi" | "direncanakan";
@@ -81,15 +82,18 @@ export const WORKSPACES: Workspace[] = [
       "Isolasi tenant: data organisasi lain tidak dapat disentuh",
       "Jejak audit append-only: penolakan akses pun dicatat",
       "Register peran & identitas efektif dapat dibaca di /api/epm/*",
+      "Layar EPM: identitas, register peran, daftar proyek, riwayat versi, anggota, jejak audit",
+      "Riwayat versi dapat DIBACA lewat GET /api/projects/{id}/versions (sebelumnya hanya bisa ditulis)",
+      "Tingkat kepercayaan identitas dinyatakan: header tanpa token ditandai 'belum terverifikasi'",
+      "Patroli isolasi tenant: entitas tanpa organization_id dihitung pelanggaran",
     ],
     gaps: [
       "Login sungguhan (identitas kini lewat header, belum lewat Supabase Auth)",
-      "Manajemen anggota organisasi lewat UI",
-      "Tampilan jejak audit di layar (API sudah ada, layar belum)",
+      "Penyimpanan anggota organisasi (validasi sudah ada, tabel belum)",
       "Berbagi proyek antar-organisasi",
       "Alur persetujuan & tanda tangan elektronik",
     ],
-    view: "proyek",
+    view: "epm",
   },
   {
     no: 2,

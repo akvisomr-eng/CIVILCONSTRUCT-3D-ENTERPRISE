@@ -194,6 +194,49 @@ def save_version(pid: str, name: str, data: Any, dimension: str = "2D", owner: s
     return summary((out or [row])[0])
 
 
+def list_versions(pid: str, limit: int = 50) -> List[Dict[str, Any]]:
+    """Riwayat versi satu proyek.
+
+    Rantai versi diikuti lewat `parent_id`: versi N+1 mencatat versi N sebagai
+    induknya. Baris proyek asli (tanpa parent_id) ikut disertakan sebagai
+    versi 1 — tanpa itu, riwayat akan tampak dimulai dari versi 2.
+
+    Mengembalikan daftar ringkasan (tanpa `data`) karena riwayat dipakai untuk
+    navigasi; isi versi tertentu diambil lewat `get_project(id)`.
+    """
+    rows = _request(
+        "GET",
+        f"{TABLE}?select=*&parent_id=eq.{urllib.parse.quote(pid)}"
+        "&order=version.asc&limit=500",
+    ) or []
+    root = get_project(pid)
+    out: List[Dict[str, Any]] = []
+    if root is not None:
+        out.append(summary(root))
+    for r in rows:
+        out.append(summary(r))
+    # Versi anak dapat punya anak lagi; ambil rantai lanjutan satu per satu.
+    seen = {row.get("id") for row in out}
+    frontier = [row.get("id") for row in out if row.get("parent_id")]
+    while frontier and len(out) < 500:
+        nxt = []
+        for child in frontier:
+            deeper = _request(
+                "GET",
+                f"{TABLE}?select=*&parent_id=eq.{urllib.parse.quote(str(child))}"
+                "&order=version.asc&limit=500",
+            ) or []
+            for r in deeper:
+                if r.get("id") in seen:
+                    continue
+                seen.add(r.get("id"))
+                out.append(summary(r))
+                nxt.append(r.get("id"))
+        frontier = nxt
+    out.sort(key=lambda r: (r.get("version") or 0, r.get("created_at") or ""))
+    return out[:limit]
+
+
 def update_project(pid: str, name: Optional[str], data: Any) -> Optional[Dict[str, Any]]:
     body: Dict[str, Any] = {"data": data, "updated_at": _now()}
     if name:

@@ -200,3 +200,81 @@ def test_admin_may_attempt_delete(port):
     """Admin lolos izin hapus; yang tersisa hanya penyimpanan tidak tersedia."""
     status, _ = _req(port, "DELETE", "/api/projects/abc", None, ADMIN)
     assert status in (404, 503)
+
+
+# ---------------------------------------------------------------------------
+# Kejujuran identitas (#01)
+# ---------------------------------------------------------------------------
+def test_identity_route_reports_header_identity_as_unverified(port):
+    """Header owner tanpa token harus dilaporkan belum terverifikasi."""
+    status, body = _req(port, "GET", "/api/epm/identity", headers={
+        "X-User-Id": "rina", "X-Organization-Id": "org-A", "X-Role": "owner"})
+    assert status == 200
+    assert body["role"] == "owner"
+    assert body["verified"] is False
+    assert body["trust"] == "header-belum-terverifikasi"
+    assert "dipalsukan" in body["detail"].lower() or "jaminan" in body["detail"].lower()
+
+
+def test_identity_route_marks_bearer_as_verified(port):
+    status, body = _req(port, "GET", "/api/epm/identity", headers={
+        "X-User-Id": "rina", "X-Organization-Id": "org-A", "X-Role": "engineer",
+        "Authorization": "Bearer abc.def"})
+    assert status == 200
+    assert body["verified"] is True
+
+
+def test_identity_route_anonymous_when_no_headers(port):
+    status, body = _req(port, "GET", "/api/epm/identity")
+    assert status == 200
+    assert body["trust"] == "anonim"
+    assert body["user_id"] is None
+
+
+# ---------------------------------------------------------------------------
+# Anggota organisasi (#01)
+# ---------------------------------------------------------------------------
+def test_member_add_validates_before_storage_failure(port):
+    """Masukan salah harus 400 (alasan masukan), bukan 503 yang menutupinya."""
+    status, body = _req(port, "POST", "/api/epm/members",
+                        {"user_id": "ab", "role": "viewer"}, headers=ADMIN)
+    assert status == 400
+    assert "minimal 3 karakter" in json.dumps(body, ensure_ascii=False)
+
+
+def test_member_add_rejects_unknown_role(port):
+    status, body = _req(port, "POST", "/api/epm/members",
+                        {"user_id": "rina", "role": "root"}, headers=ADMIN)
+    assert status == 400
+    assert "role tidak dikenal" in json.dumps(body, ensure_ascii=False)
+
+
+def test_member_add_valid_input_reports_missing_storage_honestly(port):
+    """Masukan sah + belum ada penyimpanan -> 503 yang mengaku tidak menyimpan."""
+    status, body = _req(port, "POST", "/api/epm/members",
+                        {"user_id": "rina", "role": "engineer"}, headers=ADMIN)
+    assert status == 503
+    assert "Tidak ada yang disimpan" in json.dumps(body, ensure_ascii=False)
+
+
+def test_member_add_requires_permission(port):
+    """Viewer tidak boleh menambah anggota."""
+    status, _ = _req(port, "POST", "/api/epm/members",
+                     {"user_id": "rina", "role": "engineer"}, headers=VIEWER)
+    assert status == 403
+
+
+# ---------------------------------------------------------------------------
+# Patroli tenant (#01)
+# ---------------------------------------------------------------------------
+def test_tenant_audit_route_requires_audit_permission(port):
+    status, _ = _req(port, "GET", "/api/epm/tenant-audit", headers=ENGINEER)
+    assert status == 403
+
+
+def test_tenant_audit_route_returns_isolation_report(port):
+    status, body = _req(port, "GET", "/api/epm/tenant-audit", headers=ADMIN)
+    assert status == 200
+    assert body["organization_id"] == "org-A"
+    assert body["isolated"] is True
+    assert "bukan pemindaian" in " ".join(body["notes"]).lower()

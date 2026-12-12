@@ -502,6 +502,14 @@ export const api = {
       body: JSON.stringify({ ifc: ifcText, include }),
     }).then(j<IfcImportResult>),
 
+  epmIdentity: <T,>() => fetch(`${API}/api/epm/identity`).then(j<T>),
+  epmRoles: <T,>() => fetch(`${API}/api/epm/roles`).then(j<T>),
+  epmMembers: <T,>() => fetch(`${API}/api/epm/members`).then(j<T>),
+  epmAudit: <T,>(limit = 50) => fetch(`${API}/api/epm/audit?limit=${limit}`).then(j<T[]>),
+  epmTenantAudit: <T,>(projectId: string) =>
+    fetch(`${API}/api/epm/tenant-audit?project_id=${encodeURIComponent(projectId)}`).then(j<T>),
+  projectVersions: <T,>(pid: string) =>
+    fetch(`${API}/api/projects/${encodeURIComponent(pid)}/versions`).then(j<T[]>),
   projects: () => fetch(`${API}/api/projects/`).then(j<ProjectSummary[]>),
   project: (id: string) => fetch(`${API}/api/projects/${id}`).then(j<ProjectFull>),
   createProject: (body: { name: string; dimension: string; data: Record<string, unknown>; owner?: string }) =>
