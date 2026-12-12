@@ -15,6 +15,19 @@ export type CenterView =
   | "standards"
   | "bim-import"
   | "cad-export"
+  | "foundation"
+  | "hydraulics"
+  | "schedule"
+  | "fabrication"
+  | "cost"
+  | "twin"
+  | "quality"
+  | "hse"
+  | "steel"
+  | "concrete"
+  | "ar"
+  | "drone"
+  | "copilot"
   | "cetak";
 
 export type WorkspaceStatus = "tersedia" | "sebagian" | "visualisasi" | "direncanakan";
@@ -235,6 +248,7 @@ export const WORKSPACES: Workspace[] = [
       "Tekan E3: cabang inelastis 0.658^(Fy/Fe) dan elastis 0.877·Fe",
       "Lentur F2: zona plastis, transisi, elastis dengan Lp/Lr",
       "Geser G2: Cv leleh vs tekuk badan",
+      "Layar baja: pilih profil dari library, Zx diisi pengguna, hasil D2/E3/F2/G2 per pasal",
     ],
     gaps: [
       "Tekuk lokal elemen (klasifikasi penampang) — kini dianggap kompak",
@@ -244,6 +258,7 @@ export const WORKSPACES: Workspace[] = [
       "Daftar potong & gambar fabrikasi",
     ],
     demoId: "steel_warehouse",
+    view: "steel",
   },
   {
     no: 10,
@@ -262,6 +277,7 @@ export const WORKSPACES: Workspace[] = [
       "Geser 22.5: Vc = 0.17√fc'·bw·d, Vs sengkang, batas 0.66√fc'",
       "Geser pons 22.6: tiga ekspresi vc, bo keliling kritis",
       "Modulus elastisitas Ec (19.2.2.1)",
+      "Layar beton: balok tulangan tunggal + rasio tulangan minimum + geser, per pasal SNI",
     ],
     gaps: [
       "Tulangan rangkap & penampang T",
@@ -272,6 +288,7 @@ export const WORKSPACES: Workspace[] = [
       "Bar bending schedule otomatis",
     ],
     demoId: "two_story_rc_house",
+    view: "concrete",
   },
   {
     no: 11,
@@ -290,6 +307,7 @@ export const WORKSPACES: Workspace[] = [
       "Penurunan elastis (faktor pengaruh bentuk)",
       "Stabilitas lereng tak hingga, kering & terendam",
       "Kapasitas tiang dari tahanan satuan yang diinput pengguna",
+      "Layar daya dukung Terzaghi: kapasitas izin, faktor Nc/Nq/Nγ, rincian per suku",
     ],
     gaps: [
       "Log bor, SPT, CPT — belum ada basis data penyelidikan",
@@ -300,6 +318,7 @@ export const WORKSPACES: Workspace[] = [
       "Potongan 3D lapisan tanah",
     ],
     demoId: "retaining_wall",
+    view: "foundation",
   },
   {
     no: 12,
@@ -316,6 +335,7 @@ export const WORKSPACES: Workspace[] = [
       "Penurunan elastis telapak (fleksibel & kaku)",
       "Geser pons telapak (SNI 2847 22.6)",
       "Kapasitas tiang tunggal dari tahanan selimut & ujung",
+      "Layar fondasi: daya dukung dangkal & tiang tunggal dengan input parameter tanah pengguna",
     ],
     gaps: [
       "Pondasi rakit (mat) dan analisis tanah–struktur",
@@ -324,6 +344,7 @@ export const WORKSPACES: Workspace[] = [
       "Distribusi beban kolom ke tanah (bila > 1 kolom)",
       "Pile cap: geser pons & lentur",
     ],
+    view: "foundation",
   },
   {
     no: 13,
@@ -410,6 +431,7 @@ export const WORKSPACES: Workspace[] = [
       "Intensitas hujan dari data stasiun — harus dari pengguna",
       "Visualisasi aliran",
     ],
+    view: "hydraulics",
   },
   {
     no: 18,
@@ -424,6 +446,7 @@ export const WORKSPACES: Workspace[] = [
       "Panjang potong tulangan (kait 90°/135°/180°, tekukan −2d)",
       "Daftar potong per diameter + massa (kg)",
       "Pemetaan potong ke batang standar (first-fit decreasing) + sisa",
+      "Layar BBS: panjang potong, massa, dan pemetaan potong ke stok 6/9/12 m (first-fit decreasing)",
     ],
     gaps: [
       "Jadwal baut & las",
@@ -431,6 +454,7 @@ export const WORKSPACES: Workspace[] = [
       "Toleransi fabrikasi & cek benturan alat angkat",
       "Impor BBS dari gambar (masih input manual)",
     ],
+    view: "fabrication",
   },
   {
     no: 19,
@@ -448,6 +472,7 @@ export const WORKSPACES: Workspace[] = [
       "Kurva-S (progres & biaya per periode)",
       "Histogram beban sumber daya",
       "Penolakan siklus dan preseden hilang (galat jelas, bukan hang)",
+      "Layar 4D: tabel CPM (ES/EF/LS/LF, float), kurva-S biaya, histogram sumber daya",
     ],
     gaps: [
       "Tampilan animasi 4D tersambung ke geometri BIM (baru keluaran numerik & API)",
@@ -455,6 +480,7 @@ export const WORKSPACES: Workspace[] = [
       "Penyeimbangan sumber daya (resource leveling)",
       "Penugasan 3D per aktivitas (4D = jadwal + model)",
     ],
+    view: "schedule",
   },
   {
     no: 20,
@@ -469,6 +495,7 @@ export const WORKSPACES: Workspace[] = [
       "Deviasi as-built vs desain (dx, dy, dz, planar, total) + tingkat keparahan",
       "Daftar tindak lanjut pemantauan terurut deviasi",
       "Evaluasi ambang peringatan/alarm per kanal + deteksi kanal tak termonitor",
+      "Layar twin: deviasi dx/dy/dz, planar, total per titik beserta statusnya",
     ],
     gaps: [
       "Koneksi sensor / MQTT / riwayat waktu nyata (tidak ada perangkat terhubung)",
@@ -476,6 +503,7 @@ export const WORKSPACES: Workspace[] = [
       "Kalibrasi model (update properti dari data terukur)",
       "Perbandingan otomatis terhadap BIM per elemen (kini per titik survei)",
     ],
+    view: "twin",
   },
   {
     no: 21,
@@ -491,6 +519,7 @@ export const WORKSPACES: Workspace[] = [
       "Grid DTM inverse-distance-weighting + volume galian/timbunan",
       "Rencana terbang: jarak jalur, jumlah jalur, panjang terbang, jumlah foto",
       "Jarak titik kueri ke cloud terdekat (cek deviasi)",
+      "Layar drone: indikator kualitas point cloud, sebaran klasifikasi, putusan kerapatan",
     ],
     gaps: [
       "Pembacaan berkas LAS/LAZ/PCD biner (butuh pustaka khusus; titik harus dikirim sebagai data)",
@@ -498,6 +527,7 @@ export const WORKSPACES: Workspace[] = [
       "Kendali/telemetri drone dan rencana misi otomatis",
       "Akurasi absolut (RMSE GCP) — butuh titik kontrol",
     ],
+    view: "drone",
   },
   {
     no: 22,
@@ -515,6 +545,7 @@ export const WORKSPACES: Workspace[] = [
       "Daftar penandaan: koordinat global, jarak & azimut dari alat ukur",
       "Cek penempatan terukur vs rencana dengan toleransi",
       "Penolakan titik kontrol segaris/berimpit dan nama ganda",
+      "Layar AR: matriks registrasi, residu per titik kontrol, skala terhitung",
     ],
     gaps: [
       "Render kamera & pelacakan visual (butuh runtime AR di perangkat)",
@@ -523,6 +554,7 @@ export const WORKSPACES: Workspace[] = [
       "Penyesuaian elevasi (registrasi kini bidang 2D plan)",
       "Impor langsung koordinat dari total station/GNSS",
     ],
+    view: "ar",
   },
   {
     no: 23,
@@ -535,6 +567,7 @@ export const WORKSPACES: Workspace[] = [
       "Jadwal elemen (volume & berat) dihitung dari geometri nyata, dan BOQ dapat disusun dari basis data harga Anda sendiri.",
     done: [
       "Volume & berat per anggota dari A × L × ρ",
+      "Layar BOQ: baris, volume, harga satuan, sumber & tanggal berlaku ditampilkan per baris",
       "Rekap per penampang (jadwal material)",
       "BOQ: volume × harga satuan dari harga bersumber (lihat #24)",
     ],
@@ -545,7 +578,7 @@ export const WORKSPACES: Workspace[] = [
       "Faktor susut/waste",
       "Tarik volume BIM → BOQ otomatis (kini volume diinput)",
     ],
-    view: "cetak",
+    view: "cost",
   },
   {
     no: 24,
@@ -568,6 +601,7 @@ export const WORKSPACES: Workspace[] = [
       "Integrasi otomatis volume BIM → BOQ (kini volume diinput)",
       "WBS, jadwal pembayaran, dan kurva biaya proyek tersimpan",
     ],
+    view: "cost",
   },
   {
     no: 25,
@@ -583,6 +617,7 @@ export const WORKSPACES: Workspace[] = [
       "Penolakan penutupan checklist bila masih ada butir gagal atau terbuka",
       "Uji terima sampling (rencana n/c dari pengguna)",
       "Terima/tolak kuat tekan beton terhadap kuat rencana (rata-rata & minimum)",
+      "Layar mutu: status tiap butir, bukti, saksi, dan putusan mesin (tidak bisa ditutup bila ada gagal/belum)",
     ],
     gaps: [
       "Penyimpanan checklist & foto lapangan (baru keluaran perhitungan)",
@@ -590,6 +625,7 @@ export const WORKSPACES: Workspace[] = [
       "Rencana sampling otomatis berbasis AQL",
       "Kriteria SNI lengkap (modul memakai kriteria sederhana yang dinyatakan terbuka)",
     ],
+    view: "quality",
   },
   {
     no: 26,
@@ -605,6 +641,7 @@ export const WORKSPACES: Workspace[] = [
       "Pananda stop-work otomatis untuk risiko ekstrem",
       "Register bahaya terurut + rekap per tingkat",
       "Matriks APD per jenis pekerjaan",
+      "Layar K3: matriks 5×5, skor, tingkat, pengendalian, dan penanda stop-work",
     ],
     gaps: [
       "JSA & izin kerja (permit to work)",
@@ -612,6 +649,7 @@ export const WORKSPACES: Workspace[] = [
       "Kepatuhan lingkungan (limbah, debu, kebisingan)",
       "Penyimpanan register & riwayat (baru keluaran perhitungan)",
     ],
+    view: "hse",
   },
   {
     no: 27,
@@ -628,6 +666,7 @@ export const WORKSPACES: Workspace[] = [
       "Tinjau hasil solver: perpindahan, batang aksial/momen ekstrem, rekap reaksi",
       "Saran alternatif berbasis rasio lendutan, selalu dengan langkah hitung ulang",
       "Penjaga aturan produk: klaim 'aman/layak pakai' otomatis ditolak",
+      "Layar kopilot: temuan berseverity dengan dasar & saran, penutup 'bukan persetujuan'",
     ],
     gaps: [
       "Penjelasan bahasa alami (tanpa LLM; repo ini tidak memuat model bahasa)",
@@ -635,6 +674,7 @@ export const WORKSPACES: Workspace[] = [
       "Pengetahuan standar per wilayah yang dapat dikutip",
       "Uji coba pada model pengguna nyata di luar contoh",
     ],
+    view: "copilot",
   },
   {
     no: 28,

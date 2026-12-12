@@ -20,6 +20,19 @@ const MassingViewport3D = lazy(() => import("./components/MassingViewport3D"));
 import TerrainWorkspace from "./components/TerrainWorkspace";
 import BimImportWorkspace from "./components/BimImportWorkspace";
 import CadExportWorkspace from "./components/CadExportWorkspace";
+import FoundationWorkspace from "./components/FoundationWorkspace";
+import HydraulicsWorkspace from "./components/HydraulicsWorkspace";
+import ScheduleWorkspace from "./components/ScheduleWorkspace";
+import FabricationWorkspace from "./components/FabricationWorkspace";
+import CostWorkspace from "./components/CostWorkspace";
+import TwinWorkspace from "./components/TwinWorkspace";
+import QualityWorkspace from "./components/QualityWorkspace";
+import HseWorkspace from "./components/HseWorkspace";
+import SteelWorkspace from "./components/SteelWorkspace";
+import ConcreteWorkspace from "./components/ConcreteWorkspace";
+import ArWorkspace from "./components/ArWorkspace";
+import DroneWorkspace from "./components/DroneWorkspace";
+import CopilotWorkspace from "./components/CopilotWorkspace";
 import StandardsWorkspace from "./components/StandardsWorkspace";
 import WorkspaceCatalog from "./components/WorkspaceCatalog";
 import PrintCenter from "./components/PrintCenter";
@@ -492,6 +505,19 @@ export default function App() {
             {view === "terrain" && <TerrainWorkspace log={log} />}
             {view === "bim-import" && <BimImportWorkspace log={log} />}
             {view === "cad-export" && <CadExportWorkspace log={log} />}
+            {view === "foundation" && <FoundationWorkspace log={log} />}
+            {view === "hydraulics" && <HydraulicsWorkspace log={log} />}
+            {view === "schedule" && <ScheduleWorkspace log={log} />}
+            {view === "fabrication" && <FabricationWorkspace log={log} />}
+            {view === "cost" && <CostWorkspace log={log} />}
+            {view === "twin" && <TwinWorkspace log={log} />}
+            {view === "quality" && <QualityWorkspace log={log} />}
+            {view === "hse" && <HseWorkspace log={log} />}
+            {view === "steel" && <SteelWorkspace log={log} />}
+            {view === "concrete" && <ConcreteWorkspace log={log} />}
+            {view === "ar" && <ArWorkspace log={log} />}
+            {view === "drone" && <DroneWorkspace log={log} />}
+            {view === "copilot" && <CopilotWorkspace log={log} />}
             {view === "standards" && <StandardsWorkspace standards={standards} />}
 
             {view === "cetak" && (

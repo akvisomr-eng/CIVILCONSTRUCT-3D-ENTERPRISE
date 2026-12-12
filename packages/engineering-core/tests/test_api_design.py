@@ -177,3 +177,53 @@ def test_route_rejects_malformed_body(port):
         conn.close()
     assert resp.status == 400
     assert json.loads(raw)["detail"]
+
+# ---------------------------------------------------------------------------
+# Library penampang: dimensi nominal ikut dikirim
+# ---------------------------------------------------------------------------
+def _get(port: int, path: str):
+    conn = HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        return resp.status, json.loads(resp.read())
+    finally:
+        conn.close()
+
+
+def test_section_library_exposes_nominal_dimensions(port):
+    """Tanpa `dims`, pemeriksaan baja terpaksa menebak h dan Aw.
+
+    Kesalahan seperti itu diam: hasilnya tetap berupa angka yang tampak wajar.
+    """
+    status, data = _get(port, "/api/sections/library")
+    assert status == 200
+    assert data, "library kosong"
+    for section in data:
+        assert "dims" in section, f"{section.get('name')} tidak memuat dims"
+        assert isinstance(section["dims"], dict)
+        assert section["dims"], f"{section.get('name')} dims kosong"
+
+
+def test_i_section_dims_allow_web_height(port):
+    """h = d - 2*tf dan Aw = h*tw harus dapat dihitung dari yang dikirim."""
+    _, data = _get(port, "/api/sections/library")
+    beams = [s for s in data if {"d", "tw", "tf"} <= set(s["dims"])]
+    assert beams, "tidak ada profil I dengan dimensi lengkap"
+    for s in beams:
+        d, tw, tf = s["dims"]["d"], s["dims"]["tw"], s["dims"]["tf"]
+        h = d - 2 * tf
+        assert h > 0, f"{s['name']}: h tidak positif"
+        assert h * tw > 0
+
+
+def test_library_dimensions_match_area_order_of_magnitude(port):
+    """Luas badan tidak boleh melebihi luas penampang total (kewajaran)."""
+    _, data = _get(port, "/api/sections/library")
+    for s in data:
+        dims = s["dims"]
+        if not {"d", "tw", "tf"} <= set(dims):
+            continue
+        h = dims["d"] - 2 * dims["tf"]
+        assert h * dims["tw"] < s["A_mm2"] * 1.01, f"{s['name']}: Aw > A total"
+

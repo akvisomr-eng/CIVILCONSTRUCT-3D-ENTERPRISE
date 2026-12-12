@@ -1,4 +1,159 @@
 
+// ---------- mutu, K3, jadwal, fabrikasi, biaya, digital twin ----------
+export interface QcItem {
+  id: string;
+  description: string;
+  status: "lulus" | "gagal" | "belum";
+  evidence: string | null;
+  witness: string | null;
+}
+
+export interface QcSummary {
+  items: QcItem[];
+  total: number;
+  passed: number;
+  failed: number;
+  open: number;
+  complete: boolean;
+  closed: boolean;
+  completion_percent: number;
+  verdict: string;
+  notes: string[];
+}
+
+export interface Hazard {
+  id: string;
+  description: string;
+  likelihood: number;
+  severity: number;
+  score: number;
+  level: "rendah" | "sedang" | "tinggi" | "ekstrem";
+  required_action: string;
+  control: string;
+}
+
+export interface HazardRegister {
+  hazards: Hazard[];
+  by_level: Record<string, number>;
+  highest: Hazard;
+  count: number;
+  stop_work_required: boolean;
+  notes: string[];
+}
+
+export interface Activity {
+  id: string;
+  name: string;
+  duration: number;
+  es: number; ef: number; ls: number; lf: number;
+  total_float: number;
+  free_float: number;
+  critical: boolean;
+  resources: Record<string, number>;
+  cost: number;
+  predecessors?: string[];
+}
+
+export interface ScheduleResult {
+  activities: Activity[];
+  project_duration: number;
+  critical_path: string[];
+  total_cost?: number;
+}
+
+export interface SCurvePoint {
+  period: number;
+  day: number;
+  percent_complete: number;
+  cumulative_cost: number;
+  cost_fraction: number;
+}
+
+export interface SCurve {
+  periods: SCurvePoint[];
+}
+
+export interface ResourceHistogram {
+  resources: string[];
+  series: Record<string, number[]>;
+}
+
+export interface BbsBar {
+  mark: string;
+  element: string;
+  diameter: number;
+  straight_length: number;
+  count: number;
+  hooks_start: number;
+  hooks_end: number;
+  bends: number;
+  hook_angle: string;
+  shape: string;
+  unit_cut_length: number;
+  total_length_m: number;
+  mass_per_m_kg: number;
+  total_mass_kg: number;
+}
+
+export interface Bbs {
+  bars: BbsBar[];
+  total_mass_kg?: number;
+  notes?: string[];
+}
+
+export interface CutResult {
+  stock_length?: number;
+  bins?: { stock: number; pieces: number[]; used: number; waste: number }[];
+  total_waste?: number;
+  waste_percent?: number;
+  note?: string;
+}
+
+export interface PriceItem {
+  code: string;
+  description: string;
+  unit: string;
+  unit_price: number;
+  source: string;
+  effective_date: string;
+}
+
+export interface PriceBook {
+  items: Record<string, PriceItem>;
+  notes?: string[];
+}
+
+export interface BqRow {
+  code: string;
+  description: string;
+  unit: string;
+  quantity: number;
+  price_code: string;
+  unit_price: number;
+  amount: number;
+  source: string;
+  effective_date: string;
+}
+
+export interface Bq {
+  rows: BqRow[];
+  total?: number;
+  notes?: string[];
+}
+
+export interface TwinPoint {
+  element_id: string;
+  point: string;
+  deviation_mm: { dx: number; dy: number; dz: number; planar: number; total: number };
+  severity: "sesuai" | "perhatian" | "kritis" | string;
+}
+
+export interface TwinAsBuilt {
+  points: TwinPoint[];
+  max_deviation_mm?: number;
+  notes?: string[];
+}
+
 // ---------- ekspor DXF ----------
 export interface DxfSummary {
   entity_count: number;
@@ -206,6 +361,8 @@ export interface SteelSection {
   A_mm2: number; Iz_mm4: number; Iy_mm4: number; J_mm4: number;
   Sz_mm3: number; Sy_mm3: number; rz_mm: number; ry_mm: number;
   weight_kg_m: number; verified: boolean; note: string;
+  /** Dimensi nominal: d, bf, tw, tf (profil I) atau a/b/t (profil lain). */
+  dims: Record<string, number>;
 }
 
 // ---------- standards ----------
@@ -282,6 +439,43 @@ export const api = {
   earthwork: (existing: unknown, design: unknown) =>
     fetch(`${API}/api/terrain/earthwork`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ existing, design }) })
       .then(j<{ earthwork: Earthwork; existing_stats: TerrainStats; design_stats: TerrainStats; note: string }>),
+
+  geotechBearing: (body: Record<string, number>) =>
+    fetch(`${API}/api/geotech/bearing`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<Record<string, unknown>>),
+  geotechPile: (body: Record<string, number>) =>
+    fetch(`${API}/api/geotech/pile`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<Record<string, unknown>>),
+  hydraulicsCapacity: (body: Record<string, number | string>) =>
+    fetch(`${API}/api/hydraulics/capacity`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<Record<string, unknown>>),
+
+  designSteel: (body: Record<string, number>) =>
+    fetch(`${API}/api/design/steel`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<Record<string, unknown>>),
+  designConcrete: (body: Record<string, number>) =>
+    fetch(`${API}/api/design/concrete`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<Record<string, unknown>>),
+  arDemoRegistration: <T,>() => fetch(`${API}/api/ar/demo/registration`).then(j<T>),
+
+  pointcloudDemo: <T,>() => fetch(`${API}/api/pointcloud/demo/quality`).then(j<T>),
+  copilotDemo: <T,>() => fetch(`${API}/api/copilot/demo`).then(j<T>),
+
+  // ---- mutu (#25), K3 (#26), jadwal 4D (#19), fabrikasi (#18), biaya (#24), twin (#20) ----
+  qualityInspection: () => fetch(`${API}/api/quality/inspection`).then(j<QcSummary>),
+  hseHazards: () => fetch(`${API}/api/hse/hazards`).then(j<HazardRegister>),
+  scheduleDemo: () => fetch(`${API}/api/schedule/demo`).then(j<ScheduleResult>),
+  scheduleSCurve: () => fetch(`${API}/api/schedule/demo/s-curve`).then(j<SCurve>),
+  scheduleResources: () => fetch(`${API}/api/schedule/demo/resources`).then(j<ResourceHistogram>),
+  bbsDemo: () => fetch(`${API}/api/fabrication/demo/bbs`).then(j<Bbs>),
+  cutStock: (demands: number[], stock_length: number, kerf = 0) =>
+    fetch(`${API}/api/fabrication/cut`, {
+      method: "POST", headers: JSON_HEADERS,
+      body: JSON.stringify({ demands, stock_length, kerf }),
+    }).then(j<CutResult>),
+  priceBook: () => fetch(`${API}/api/cost/demo/price-book`).then(j<PriceBook>),
+  bqDemo: () => fetch(`${API}/api/cost/demo/bq`).then(j<Bq>),
+  twinDemo: () => fetch(`${API}/api/twin/demo/as-built`).then(j<TwinAsBuilt>),
 
   // ---- ekspor DXF (#5 CAD 2D) ----
   dxfSummary: () => fetch(`${API}/api/cad2d/demo/dxf/summary`).then(j<DxfSummary>),

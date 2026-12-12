@@ -633,3 +633,45 @@ permintaan, plus `note` yang menyatakan metode.
 > `IfcOpeningElement` (void) atau dari filler pintu/jendela, dan sumbernya
 > ditandai. Elemen yang tidak dapat dibaca sebagai swept solid dihitung di
 > `skipped` — volumenya **tidak** ikut pada `takeoff`, dan UI menyatakannya.
+
+## Lapisan layar (UI) atas API ini
+
+Seluruh 28 workspace kini punya layar. Prinsip yang dipakai konsisten:
+
+1. **Angka berasal dari server.** Layar tidak menghitung rumus teknik sendiri; ia
+   mengirim masukan dan menampilkan balasan.
+2. **Asal data dinyatakan.** Data contoh diberi label "contoh sintetis" pada layar,
+   bukan hanya di dokumentasi.
+3. **Batas modul tertulis.** Tiap layar punya blok "Batas modul" yang menyebut apa
+   yang TIDAK dapat dilakukan — bukan hanya apa yang bisa.
+4. **Tidak ada tombol palsu.** Tombol hanya aktif bila jalur hitungnya ada.
+
+| Workspace | Layar | Endpoint utama |
+|---|---|---|
+| #5 CAD 2D | Unduhan DXF + rekap entitas | `GET /api/cad2d/demo/dxf`, `/summary` |
+| #7 BIM | Impor berkas `.ifc` | `POST /api/bim/import/ifc` |
+| #9 Baja | Pilih profil → D2/E3/F2/G2 | `POST /api/design/steel`, `GET /api/sections/library` |
+| #10 Beton | Balok tulangan tunggal + geser | `POST /api/design/concrete` |
+| #11 Geoteknik | Daya dukung Terzaghi | `POST /api/geotech/bearing` |
+| #12 Pondasi | Telapak & tiang tunggal | `POST /api/geotech/bearing`, `/pile` |
+| #17 Hidraulik | Kapasitas Manning (rect/trap/circle) | `POST /api/hydraulics/capacity` |
+| #18 Fabrikasi | BBS + pemetaan potong stok | `GET /api/fabrication/demo/bbs`, `POST /api/fabrication/cut` |
+| #19 Jadwal 4D | CPM, kurva-S, histogram sumber daya | `GET /api/schedule/demo*` |
+| #20 Digital twin | Deviasi as-built vs desain | `GET /api/twin/demo/as-built` |
+| #21 Drone | Indikator kualitas point cloud | `GET /api/pointcloud/demo/quality` |
+| #22 AR | Registrasi bidang & residu | `GET /api/ar/demo/registration` |
+| #23/#24 Biaya | BOQ + basis harga bersumber | `GET /api/cost/demo/bq`, `/price-book` |
+| #25 Mutu | Status butir + putusan | `GET /api/quality/inspection` |
+| #26 K3 | Register bahaya 5×5 + stop-work | `GET /api/hse/hazards` |
+| #27 Kopilot | Temuan berseverity + dasar & saran | `GET /api/copilot/demo` |
+
+### `dims` pada `/api/sections/library`
+
+Sejak layar baja ada, respons library menyertakan **dimensi nominal** tiap profil
+(`d`, `bf`, `tw`, `tf`). Tanpa itu, pemeriksaan pasal F2/G2 terpaksa menebak tinggi
+bersih badan `h` dan luas badan `Aw` — kesalahan yang tidak terlihat karena hasilnya
+tetap berupa angka wajar.
+
+`Zx` (modulus plastis) **tidak** tersedia di library; layar meminta pengguna
+mengisinya dari tabel profil yang berlaku. Menyamakan `Zx = Sz` akan terlalu
+konservatif tanpa memberi tahu siapa pun.

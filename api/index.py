@@ -249,6 +249,10 @@ def _sections(_p, _q, _b, _body):
             "A_mm2": s.A, "Iz_mm4": s.Iz, "Iy_mm4": s.Iy, "J_mm4": s.J,
             "Sz_mm3": s.Sz, "Sy_mm3": s.Sy, "rz_mm": s.rz, "ry_mm": s.ry,
             "weight_kg_m": s.weight_per_m, "verified": s.verified,
+            # Dimensi nominal diperlukan pemeriksaan baja (h badan, Aw, kelangsingan).
+            # Tanpanya, pemanggil terpaksa menebak angka penampang — sumber salah
+            # yang tidak terlihat.
+            "dims": dict(s.dims or {}),
             "note": "Sifat penampang dihitung dari dimensi nominal; verifikasi terhadap standar baja berlaku.",
         })
     return 200, clean(out)
