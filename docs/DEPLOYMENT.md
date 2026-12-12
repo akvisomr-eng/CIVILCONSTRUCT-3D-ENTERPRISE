@@ -12,7 +12,7 @@ klaim keberhasilan.
 |---|---|---|
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
-| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY` (commit `8eaca00`), `READY` + `PROMOTED`, alias diberikan |
+| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_H5EZ38CcPQmdqYFQaU354PpZwziW` (commit `fee9704`), `READY` + `PROMOTED`, alias diberikan |
 | API di Vercel | **Terpasang, diuji lokal** | `api/index.py`, runtime Python, 18 rute, mesin `cengine` ikut dibundel |
 | API ↔ Supabase | **Belum diverifikasi end-to-end** | Callback PostgREST belum pernah dijalankan dari function Vercel (lihat §6) |
 
@@ -23,7 +23,7 @@ klaim keberhasilan.
 | Tujuan | URL |
 |---|---|
 | Aplikasi (production) | `https://civilconstruct-3d-enterprise.vercel.app` |
-| URL deployment aktif | `https://civilconstruct-3d-enterprise-2qg25ikn1-akvisio-autohost.vercel.app` |
+| URL deployment aktif | `https://civilconstruct-3d-enterprise-b7184n0w0-akvisio-autohost.vercel.app` |
 | Alias branch | `https://civilconstruct-3d-enterprise-git-arena-dabf9f-akvisio-autohost.vercel.app` |
 | API health | `https://civilconstruct-3d-enterprise.vercel.app/api/health` |
 | Supabase REST | `https://wvncqscywrhjznxbrxdj.supabase.co/rest/v1/` |
@@ -126,9 +126,10 @@ Terverifikasi dengan query: 16 kolom pada 2 tabel, `relrowsecurity = true`,
 4. **Satu deployment percobaan berstatus ERROR** (`dpl_WBjBMDc6…`,
    `missing_lock_file`) sejak sebelum deploy Git berhasil. Itu deploy uji
    berbasis file, bukan deploy produksi. Produksi aktif adalah
-   `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY`.
-   Riwayat: `dpl_AxCM9vsTKviWeKMvBgeHhY5ADQnF` (commit `8070431`) sudah READY
-   lebih dulu, lalu digantikan deployment di atas.
+   `dpl_H5EZ38CcPQmdqYFQaU354PpZwziW`.
+   Riwayat: `dpl_AxCM9vsTKviWeKMvBgeHhY5ADQnF` (commit `8070431`) READY lebih
+   dulu, digantikan `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY` (commit `8eaca00`),
+   lalu digantikan deployment di atas.
 5. **Deployment berumur 30 hari** menurut pengaturan akun
    (`deploymentExpiration.expirationDays: 30`).
 6. **Region tunggal `iad1`.** Latensi dari Indonesia tinggi; Supabase berada di
@@ -195,5 +196,34 @@ git status --short
 - Pasang integrasi GitHub di Vercel agar push memicu deploy otomatis.
 - Ganti kebijakan RLS `anon` dengan kebijakan berbasis pengguna sebelum rilis
   nyata.
-- Perbaiki judul SNI 1726/1727 yang tertukar di `cengine/standards.py`.
 - Optimasi ukuran bundle (code-split three.js).
+
+## 10. Perbaikan register standar (selesai)
+
+Register standar sebelumnya memuat tiga cacat data; kini diperbaiki dan dijaga
+oleh tes. Ketiganya cacat keselamatan desain, bukan sekadar kosmetik, karena
+rujukan kode yang salah mengarahkan pengguna ke pasal yang salah.
+
+| Sebelum | Sesudah |
+|---|---|
+| SNI 1726 = "Beban … (Loading)", edisi 2018 | SNI 1726 = ketahanan gempa, **2019** |
+| SNI 1727 = ketahanan gempa (Seismic), edisi 2020 | SNI 1727 = beban desain minimum (ASCE 7-16), **2020** |
+| SNI 1729 = baja, edisi 2018 | SNI 1729 = baja, **2020** (AISC 360-16) |
+| SNI 8460 = "pengujian kuat tekan beton" | SNI 8460 = **persyaratan perancangan geoteknik** |
+
+Catatan verifikasi: SNI 1726:2018 dan SNI 1729:2018 **tidak pernah terbit**.
+SNI 1727:2020 adalah revisi 1727:2013 dan mengacu ASCE 7-16, sedangkan beban
+gempa diatur di SNI 1726 — bukan di 1727. SNI 2847:2019 mengadopsi
+ACI 318M-14/ACI 318RM-14 secara modifikasi.
+
+**Perbaikan UI yang ikut ditemukan:** tabel Register Standar tidak punya kolom
+*Judul*, sehingga pengguna hanya melihat kode dan tidak punya cara memeriksa
+apakah kodenya benar. Kolom *Judul* kini ada di `StandardsWorkspace` dan di
+dokumen cetak S-01.
+
+**Pengaman regresi:**
+
+- `packages/engineering-core/tests/test_standards.py` — 10 tes; dibuktikan
+  gagal (4) bila data lama dipulihkan, lulus (23 total) pada data benar.
+- `scripts/smoke.mjs` +3 asersi (47 total).
+- `scripts/print-check.mjs` +5 asersi (25 total).
