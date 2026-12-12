@@ -50,3 +50,58 @@ def test_reactions_sum_to_load():
     # which must balance the downward applied load (-P).
     ry = sum(r.reactions[nid][1] for nid in r.reactions)
     assert abs(ry - P) < 1e-6
+
+
+# ---------------------------------------------------------------------------
+# 3D element / space-frame regression tests
+# ---------------------------------------------------------------------------
+import numpy as np
+
+from cengine.structural.solver import _local_stiffness_3d
+
+
+def test_3d_element_is_positive_semidefinite_with_six_rigid_modes():
+    """The 3D frame element must be symmetric PSD with exactly 6 zero modes.
+
+    Regression guard: an earlier build had the (w, theta_y) coupling sign
+    inverted, producing two large NEGATIVE eigenvalues and a mechanism that
+    reported absurd deflections.
+    """
+    E, G, A, Iy, Iz, J, L = 2.1e11, 8.0e10, 0.01, 1e-4, 2e-4, 1e-7, 4.0
+    k = _local_stiffness_3d(E, G, A, Iy, Iz, J, L)
+    assert np.allclose(k, k.T), "element stiffness must be symmetric"
+    ev = np.linalg.eigvalsh(k)
+    scale = ev[-1]
+    assert ev[0] > -1e-9 * scale, f"negative eigenvalue {ev[0]} (indefinite element)"
+    n_zero = int((np.abs(ev) < 1e-9 * scale).sum())
+    assert n_zero == 6, f"expected 6 rigid-body zero modes, got {n_zero}"
+
+
+def test_3d_space_frame_equilibrium_and_stability():
+    """A braced 3D space frame must be stable and satisfy global equilibrium."""
+    from cengine import demo_projects
+    from cengine.structural.solver import DirectStiffnessSolver
+    import math
+
+    m = demo_projects.build_demo("space_frame_3d")
+    solver = DirectStiffnessSolver(m)
+    res = solver.solve_static()
+    assert res.solver_status == "converged"
+
+    # no mechanism: every free-DOF eigenvalue of Kff is strictly positive
+    cons, _ = solver._constrained()
+    free = [i for i in range(solver.N) if i not in set(cons)]
+    ev = np.linalg.eigvalsh(solver.K[np.ix_(free, free)])
+    assert ev[0] > 1e-3, f"structure is a mechanism (eigenvalue {ev[0]:.3e})"
+
+    # global vertical equilibrium: reactions balance applied member loads
+    applied = 0.0
+    for ml in m.member_loads:
+        a = m.nodes[m.members[ml.member_id].ni]
+        b = m.nodes[m.members[ml.member_id].nj]
+        applied += ml.w * math.dist((a.x, a.y, a.z), (b.x, b.y, b.z))
+    reactions = sum(v[1] for v in res.reactions.values())
+    assert abs(applied + reactions) / abs(applied) < 1e-9
+
+    # a plausible deflection for a stiff braced frame (not the 1e14 m of a mechanism)
+    assert 0.0 < res.max_displacement < 0.5

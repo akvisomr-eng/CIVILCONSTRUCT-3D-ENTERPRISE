@@ -75,13 +75,13 @@ def demo_two_story_rc_house() -> StructuralModel:
                                b=300, h=500), "Beam 0.30x0.50")
     col = _si(compute_section("rectangle", name="Column 0.40x0.40",
                               b=400, h=400), "Column 0.40x0.40")
-    m = _regular_frame(stories=2, bays=1, span=5.0, story_h=3.0,
+    m = _regular_frame(stories=2, bays=2, span=4.5, story_h=3.2,
                        mat=concrete, sec_beam=beam, sec_col=col,
                        w_beam=-22000.0, fixity=[True, True, True],
                        name="Two-Storey RC House (demo)")
     m.units = {"length": "m", "force": "N"}
-    m.notes = ("SYNTHETIC DEMONSTRATION MODEL. 5 m single bay, 3 m storeys. "
-               "Gravity UDL 22 kN/m on beams (self-weight + live, illustrative). "
+    m.notes = ("SYNTHETIC DEMONSTRATION MODEL. 2 bays x 4.5 m, 3.2 m storeys, fixed bases. "
+               "Gravity UDL 22 kN/m on every beam (self-weight + live, illustrative). "
                "Not for construction.")
     return m
 
@@ -96,14 +96,17 @@ def demo_three_story_commercial() -> StructuralModel:
                                b=350, h=600), "Beam 0.35x0.60")
     col = _si(compute_section("rectangle", name="Column 0.50x0.50",
                               b=500, h=500), "Column 0.50x0.50")
-    m = _regular_frame(stories=3, bays=2, span=6.0, story_h=3.5,
+    m = _regular_frame(stories=3, bays=3, span=6.0, story_h=3.5,
                        mat=concrete, sec_beam=beam, sec_col=col,
                        w_beam=-30000.0, fixity=[True, True, True],
                        name="Three-Storey Commercial Building (demo)")
     # illustrative wind on top-left joint
-    m.add_nodal_load(NodalLoad(node_id="N3_0", fx=40000.0))
+    # illustrative lateral wind, distributed to the top-storey joints
+    for b in range(4):
+        m.add_nodal_load(NodalLoad(node_id=f"N3_{b}", fx=12000.0))
     m.units = {"length": "m", "force": "N"}
-    m.notes = "SYNTHETIC. 2 bays x 6 m, 3.5 m storeys. UDL 30 kN/m + lateral wind 40 kN. Not for construction."
+    m.notes = ("SYNTHETIC. 3 bays x 6 m, 3.5 m storeys, fixed bases. "
+               "UDL 30 kN/m on beams + lateral wind 12 kN at each top joint. Not for construction.")
     return m
 
 
@@ -117,14 +120,16 @@ def demo_steel_warehouse() -> StructuralModel:
                                  tw=9.6, tf=13.2), "UB533x210x82")
     col = _si(compute_section("I", name="UC305x305x97", d=307.9, bf=305.3,
                               tw=9.9, tf=15.4), "UC305x305x97")
-    m = _regular_frame(stories=1, bays=1, span=24.0, story_h=10.0,
+    m = _regular_frame(stories=1, bays=3, span=8.0, story_h=10.0,
                        mat=steel, sec_beam=rafter, sec_col=col,
-                       w_beam=-8000.0, fixity=[True, True, False],  # pinned base
+                       w_beam=-9000.0, fixity=[True, True, False],  # pinned bases
                        name="Industrial Steel Warehouse (demo)")
-    m.add_nodal_load(NodalLoad(node_id="N1_0", fx=25000.0))
-    m.add_nodal_load(NodalLoad(node_id="N1_1", fx=25000.0))
+    # lateral wind at eaves joints
+    for b in range(4):
+        m.add_nodal_load(NodalLoad(node_id=f"N1_{b}", fx=18000.0))
     m.units = {"length": "m", "force": "N"}
-    m.notes = "SYNTHETIC. 24 m single-bay portal, 10 m eaves, pinned bases. Roof UDL 8 kN/m + wind 25 kN. Not for construction."
+    m.notes = ("SYNTHETIC. 3 bays x 8 m (24 m total), 10 m eaves, pinned bases. "
+               "Roof UDL 9 kN/m + lateral wind 18 kN per eaves joint. Not for construction.")
     return m
 
 
@@ -139,10 +144,11 @@ def demo_multi_span_bridge() -> StructuralModel:
     m = StructuralModel(id="multi_span_bridge", name="Multi-Span Bridge (demo)", dimension="2D")
     m.add_material(concrete); m.add_section(deck)
     span = 20.0
-    n_span = 2
+    n_span = 4
     for i in range(n_span + 1):
         x = i * span
-        rest = [True, True, False] if i == 0 else [False, True, False]
+        # abutments fixed, intermediate piers pinned (vertical support only)
+        rest = [True, True, False] if i in (0, n_span) else [False, True, False]
         m.add_node(Node(id=f"P{i}", x=x, y=0.0, restraint=rest))
     for i in range(n_span):
         mid = f"G{i}"
@@ -150,7 +156,8 @@ def demo_multi_span_bridge() -> StructuralModel:
                             material_id="C35", section_id="Deck 12.0x1.2", type="frame2d"))
         m.add_member_load(MemberLoad(member_id=mid, type="UDL", w=-45000.0))  # 45 kN/m deck
     m.units = {"length": "m", "force": "N"}
-    m.notes = "SYNTHETIC. 2 x 20 m continuous deck, 12 m wide, 1.2 m deep. UDL 45 kN/m. Not for construction."
+    m.notes = ("SYNTHETIC. 4 x 20 m (80 m) continuous deck, 12 m wide, 1.2 m deep. "
+               "Traffic UDL 45 kN/m; fixed abutments, pinned piers. Not for construction.")
     return m
 
 
@@ -218,12 +225,103 @@ def demo_large_facility() -> StructuralModel:
                                tw=11.2, tf=17.3), "UB610x229x101")
     col = _si(compute_section("I", name="UC356x406x287", d=352.3, bf=406.2,
                               tw=16.6, tf=25.7), "UC356x406x287")
-    m = _regular_frame(stories=3, bays=4, span=12.0, story_h=9.0,
+    m = _regular_frame(stories=2, bays=5, span=12.0, story_h=10.0,
                        mat=steel, sec_beam=beam, sec_col=col,
-                       w_beam=-12000.0, fixity=[True, True, True],
+                       w_beam=-15000.0, fixity=[True, True, True],
                        name="Large Industrial Facility (demo)")
+    for b in range(6):
+        m.add_nodal_load(NodalLoad(node_id=f"N2_{b}", fx=9000.0))
     m.units = {"length": "m", "force": "N"}
-    m.notes = "SYNTHETIC. 4 bays x 12 m, 9 m storeys, fixed bases. UDL 12 kN/m. Not for construction."
+    m.notes = ("SYNTHETIC. 5 bays x 12 m (60 m), 2 x 10 m storeys, fixed bases. "
+               "UDL 15 kN/m + lateral wind 9 kN per top joint. Not for construction.")
+    return m
+
+
+# ---------------------------------------------------------------------------
+# H. Three-dimensional steel space frame (RUNNABLE, 3D solver)
+# ---------------------------------------------------------------------------
+def demo_3d_space_frame() -> StructuralModel:
+    """Two-storey, 2x2-bay space frame analysed by the full 3D solver.
+
+    Every node has 6 DOF; beams carry UDLs in the global -Y direction through
+    the local-axis transformation, exercising the complete 12x12 3D element.
+    """
+    steel = Material(id="S355", name="Structural Steel S355", E=210e9, nu=0.3,
+                     rho=7850.0, fy=355e6, kind="steel")
+    beam = _si(compute_section("I", name="UB457x191x67", d=453.4, bf=189.9,
+                               tw=8.5, tf=12.7), "UB457x191x67")
+    col = _si(compute_section("I", name="UC254x254x73", d=254.1, bf=254.6,
+                              tw=8.6, tf=14.2), "UC254x254x73")
+    m = StructuralModel(id="space_frame_3d", name="3D Steel Space Frame (demo)", dimension="3D")
+    m.add_material(steel); m.add_section(beam); m.add_section(col)
+
+    bays_x, bays_z = 2, 2
+    bay = 6.0
+    stories = 2
+    storey_h = 4.0
+    nid = lambda l, i, k: f"N{l}_{i}_{k}"
+
+    for lvl in range(stories + 1):
+        y = lvl * storey_h
+        for i in range(bays_x + 1):
+            for k in range(bays_z + 1):
+                rest = [True] * 6 if lvl == 0 else [False] * 6
+                m.add_node(Node(id=nid(lvl, i, k), x=i * bay, y=y, z=k * bay, restraint=rest))
+
+    # columns
+    for lvl in range(stories):
+        for i in range(bays_x + 1):
+            for k in range(bays_z + 1):
+                m.add_member(Member(id=f"C{lvl}_{i}_{k}", ni=nid(lvl, i, k), nj=nid(lvl + 1, i, k),
+                                    material_id="S355", section_id=col.id, type="frame3d"))
+
+    # floor beams in both directions at each suspended level
+    for lvl in range(1, stories + 1):
+        for i in range(bays_x + 1):
+            for k in range(bays_z):
+                mid = f"BX{lvl}_{i}_{k}"
+                m.add_member(Member(id=mid, ni=nid(lvl, i, k), nj=nid(lvl, i, k + 1),
+                                    material_id="S355", section_id=beam.id, type="frame3d"))
+                m.add_member_load(MemberLoad(member_id=mid, type="UDL", w=-18000.0))
+        for k in range(bays_z + 1):
+            for i in range(bays_x):
+                mid = f"BZ{lvl}_{i}_{k}"
+                m.add_member(Member(id=mid, ni=nid(lvl, i, k), nj=nid(lvl, i + 1, k),
+                                    material_id="S355", section_id=beam.id, type="frame3d"))
+                m.add_member_load(MemberLoad(member_id=mid, type="UDL", w=-14000.0))
+
+    # vertical X-bracing in the two perimeter frames that resist the X direction.
+    # Without bracing the 3D frame is a mechanism for global X sway (a real
+    # stability requirement, not a numerical artefact) - the bracing closes it.
+    brace = _si(compute_section("I", name="UB203x133x25", d=203.2, bf=133.2,
+                                tw=5.7, tf=7.8), "UB203x133x25")
+    m.add_section(brace)
+    # X-direction sway: braced in the two perimeter frames at z = 0 and z = bays_z*bay
+    for lvl in range(stories):
+        for k in (0, bays_z):
+            for bay_i in range(bays_x):
+                m.add_member(Member(id=f"BRX{lvl}_{k}_{bay_i}_a", ni=nid(lvl, bay_i, k), nj=nid(lvl + 1, bay_i + 1, k),
+                                    material_id="S355", section_id=brace.id, type="frame3d"))
+                m.add_member(Member(id=f"BRX{lvl}_{k}_{bay_i}_b", ni=nid(lvl, bay_i + 1, k), nj=nid(lvl + 1, bay_i, k),
+                                    material_id="S355", section_id=brace.id, type="frame3d"))
+    # Z-direction sway: braced in the two perimeter frames at i = 0 and i = bays_x
+    for lvl in range(stories):
+        for i in (0, bays_x):
+            for bay_k in range(bays_z):
+                m.add_member(Member(id=f"BRZ{lvl}_{i}_{bay_k}_a", ni=nid(lvl, i, bay_k), nj=nid(lvl + 1, i, bay_k + 1),
+                                    material_id="S355", section_id=brace.id, type="frame3d"))
+                m.add_member(Member(id=f"BRZ{lvl}_{i}_{bay_k}_b", ni=nid(lvl, i, bay_k + 1), nj=nid(lvl + 1, i, bay_k),
+                                    material_id="S355", section_id=brace.id, type="frame3d"))
+
+    # illustrative lateral wind at top level (global +X)
+    for k in range(bays_z + 1):
+        m.add_nodal_load(NodalLoad(node_id=nid(stories, 0, k), fx=15000.0))
+
+    m.units = {"length": "m", "force": "N"}
+    m.notes = ("SYNTHETIC. 3D space frame: 2x2 bays of 6 m, 2 storeys of 4 m, fixed bases, "
+               "vertical X-bracing in the perimeter frames. Floor UDLs 18/14 kN/m + top-level "
+               "wind 15 kN per perimeter joint. Analysed with the full 6-DOF-per-node 3D solver. "
+               "Not for construction.")
     return m
 
 
@@ -246,6 +344,8 @@ def list_demos() -> List[Dict]:
          "runnable": True, "dimension": "terrain", "synthetic": True},
         {"id": "large_facility", "title": "Large-scale Industrial Facility", "domain": "Industrial",
          "runnable": True, "dimension": "2D", "synthetic": True},
+        {"id": "space_frame_3d", "title": "3D Steel Space Frame", "domain": "Structural 3D",
+         "runnable": True, "dimension": "3D", "synthetic": True},
     ]
 
 
@@ -258,6 +358,7 @@ def build_demo(demo_id: str):
         "retaining_wall": demo_retaining_wall,
         "road_earthwork": demo_road_earthwork,
         "large_facility": demo_large_facility,
+        "space_frame_3d": demo_3d_space_frame,
     }
     if demo_id not in builders:
         raise KeyError(demo_id)

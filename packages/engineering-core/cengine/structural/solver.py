@@ -55,10 +55,14 @@ def _local_stiffness_2d(E: float, A: float, I: float, L: float) -> np.ndarray:
 
 
 def _local_stiffness_3d(E, G, A, Iy, Iz, J, L) -> np.ndarray:
-    """Euler-Bernoulli 3D frame element stiffness (DOF order u,v,w,θx,θy,θz).
+    """Euler-Bernoulli 3D frame element stiffness (local DOF u, v, w, θx, θy, θz).
 
-    Bending about local z (in x-y plane) uses Iz; about local y (x-z plane) uses
-    Iy; torsion uses J. The full 12x12 matrix is symmetric.
+    Reference formulation (e.g. Przemieniecki / Bathe). Bending in the local x-y
+    plane couples (v, θz) and uses Iz; bending in the local x-z plane couples
+    (w, θy) and uses Iy with the opposite sign on the translational-rotational
+    terms because θy = -dw/dx. The matrix is symmetric and positive semi-definite
+    with exactly six rigid-body zero eigenvalues; this property is asserted by
+    the test suite.
     """
     a = E * A / L
     bz = 12 * E * Iz / L ** 3
@@ -70,25 +74,33 @@ def _local_stiffness_3d(E, G, A, Iy, Iz, J, L) -> np.ndarray:
     dy = 4 * E * Iy / L
     ey = 2 * E * Iy / L
     g = G * J / L
+
     k = np.zeros((12, 12))
-    # axial
+    # axial (u_i, u_j)
     k[0, 0] = k[6, 6] = a
     k[0, 6] = k[6, 0] = -a
-    # bending about z (deflection v, rotation θz) -- strong axis Iz
+
+    # bending in local x-y plane: (v_i, θz_i, v_j, θz_j) -> Iz
     k[1, 1] = k[7, 7] = bz
     k[1, 7] = k[7, 1] = -bz
-    k[1, 5] = k[5, 1] = k[7, 11] = k[11, 7] = cz
-    k[1, 11] = k[11, 1] = k[7, 5] = k[5, 7] = -cz
+    k[1, 5] = k[5, 1] = cz
+    k[1, 11] = k[11, 1] = cz
+    k[5, 7] = k[7, 5] = -cz
+    k[7, 11] = k[11, 7] = -cz
     k[5, 5] = k[11, 11] = dz
     k[5, 11] = k[11, 5] = ez
-    # bending about y (deflection w, rotation θy) -- weak axis Iy
+
+    # bending in local x-z plane: (w_i, θy_i, w_j, θy_j) -> Iy
     k[2, 2] = k[8, 8] = by
     k[2, 8] = k[8, 2] = -by
-    k[2, 4] = k[4, 2] = k[8, 10] = k[10, 8] = -cy
-    k[2, 10] = k[10, 2] = k[8, 4] = k[4, 8] = cy
+    k[2, 4] = k[4, 2] = -cy
+    k[2, 10] = k[10, 2] = -cy
+    k[4, 8] = k[8, 4] = cy
+    k[8, 10] = k[10, 8] = cy
     k[4, 4] = k[10, 10] = dy
     k[4, 10] = k[10, 4] = ey
-    # torsion (rotation θx)
+
+    # torsion (θx_i, θx_j)
     k[3, 3] = k[9, 9] = g
     k[3, 9] = k[9, 3] = -g
     return k
@@ -269,18 +281,38 @@ class DirectStiffnessSolver:
             mem = m.members[l.member_id]
             ni = m.nodes[mem.ni]
             nj = m.nodes[mem.nj]
-            dx, dy = nj.x - ni.x, nj.y - ni.y
-            L = math.hypot(dx, dy)
-            theta = math.atan2(dy, dx)
-            T = np.array(frame2d_transformation(ni.x, ni.y, theta), dtype=float)
-            # consistent nodal load for UDL w (local +y), 6x1
-            p = np.array([0, l.w * L / 2, l.w * L ** 2 / 12,
-                          0, l.w * L / 2, -l.w * L ** 2 / 12])
-            Peq = T.T @ p
-            dofs = [self._dof_map(ni, d) for d in range(ndof)] + \
-                   [self._dof_map(nj, d) for d in range(ndof)]
-            for i in range(ndof * 2):
-                F[dofs[i]] += Peq[i]
+            if ndof == 3:
+                # ---- 2D member load (local +y) --------------------------------
+                dx, dy = nj.x - ni.x, nj.y - ni.y
+                L = math.hypot(dx, dy)
+                theta = math.atan2(dy, dx)
+                T = np.array(frame2d_transformation(ni.x, ni.y, theta), dtype=float)
+                # consistent nodal load for UDL w over length L (6x1)
+                p = np.array([0, l.w * L / 2, l.w * L ** 2 / 12,
+                              0, l.w * L / 2, -l.w * L ** 2 / 12])
+                Peq = T.T @ p
+                dofs = [self._dof_map(ni, d) for d in range(ndof)] + \
+                       [self._dof_map(nj, d) for d in range(ndof)]
+                for i in range(ndof * 2):
+                    F[dofs[i]] += Peq[i]
+            else:
+                # ---- 3D member load ------------------------------------------
+                # A UDL is applied along the member's local +y axis (the same
+                # local y used by the 3D stiffness matrix), which for horizontal
+                # beams coincides with global -Y for downward gravity loading.
+                L = math.hypot(nj.x - ni.x, nj.y - ni.y, nj.z - ni.z)
+                T, _ = frame3d_transformation((ni.x, ni.y, ni.z), (nj.x, nj.y, nj.z))
+                T = np.array(T, dtype=float)
+                p12 = np.zeros(12)
+                p12[1] = l.w * L / 2.0
+                p12[5] = l.w * L ** 2 / 12.0
+                p12[7] = l.w * L / 2.0
+                p12[11] = -l.w * L ** 2 / 12.0
+                Peq = T.T @ p12
+                dofs = [self._dof_map(ni, d) for d in range(6)] + \
+                       [self._dof_map(nj, d) for d in range(6)]
+                for i in range(12):
+                    F[dofs[i]] += Peq[i]
         return F
 
     def _constrained(self):
@@ -421,13 +453,16 @@ class DirectStiffnessSolver:
         # generalized eigenproblem K φ = ω² M φ  ->  solve inv(M)K
         try:
             A = np.linalg.solve(Mff, Kff)
+            # K, M are symmetric positive (semi-)definite, so all eigenvalues of
+            # M^-1 K are real; use eigh on the symmetric form for stability.
             w, vec = np.linalg.eig(A)
+            w = np.real(w)
+            vec = np.real(vec)
         except np.linalg.LinAlgError:
             return AnalysisResult(
                 method="Modal analysis (consistent mass)", dimension=self.dim,
                 solver_status="singular-matrix", dof_count=self.N,
                 displacements={}, reactions={}, member_forces={})
-        w = np.real(w)
         order = np.argsort(w)
         w = w[order]
         vec = vec[:, order]

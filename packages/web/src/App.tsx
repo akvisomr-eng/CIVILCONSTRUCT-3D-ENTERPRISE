@@ -384,7 +384,20 @@ export default function App() {
           {/* viewport body */}
           <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
             {view === "model2d" && (
-              model ? (
+              model && model.dimension === "3D" ? (
+                <div className="empty" style={{ paddingTop: 70 }}>
+                  <b>{model.name}</b> is a full <b>3D</b> model ({model.nodes.length} nodes · {model.members.length} members).<br />
+                  The 2D frame viewport does not project 3D geometry.
+                  <div style={{ marginTop: 14 }}>
+                    <button className="btn primary" onClick={() => setView("massing")}>Open 3D massing viewport</button>
+                  </div>
+                  <div className="note small" style={{ maxWidth: 520, margin: "18px auto 0", textAlign: "left" }}>
+                    The solver analyses all 6 DOF per node. Use <b>Results</b> for the solved
+                    displacements, reactions and member forces in the full 3D system, or run the
+                    analysis to inspect nodal results.
+                  </div>
+                </div>
+              ) : model ? (
                 <FrameViewport2D
                   model={model} result={result} mode={diag} exaggeration={exaggeration}
                   selected={selection.kind === "member" ? selection.id : null}

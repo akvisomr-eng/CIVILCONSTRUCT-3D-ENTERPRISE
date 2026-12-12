@@ -78,7 +78,8 @@ check("engineering console present", text().includes("Engineering Console"));
 
 console.log("\n[2] Bootstrap data from live API");
 check("benchmark result announced", /Solver validation suite: \d\/\d analytical benchmarks/.test(text()));
-check("benchmarks passing", text().includes("6/6 benchmarks"));
+const benchApi = await (await fetch(`${API_BASE}/api/benchmark/`)).json();
+check("benchmarks passing", benchApi.all_passed && text().includes(`${benchApi.passed}/${benchApi.count} benchmarks`));
 check("sections loaded", /Section library \(17\)/.test(text()));
 
 console.log("\n[3] Load a structural demonstration model");
@@ -110,7 +111,7 @@ await sleep(400);
 const tables = doc.querySelectorAll("table.tbl");
 check("result tables rendered", tables.length >= 1);
 const memberTable = [...doc.querySelectorAll("table.tbl")].find((t) => t.textContent.includes("Member"));
-check("member force table has rows", memberTable && memberTable.querySelectorAll("tbody tr").length === 6);
+check("member force table has rows", memberTable && memberTable.querySelectorAll("tbody tr").length === 10);
 
 console.log("\n[6] Diagram modes reconstruct from solved forces");
 const vb = [...doc.querySelectorAll(".seg button")];

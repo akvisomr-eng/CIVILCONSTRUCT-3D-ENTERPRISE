@@ -157,6 +157,33 @@ def bench_3d_cantilever() -> BenchmarkResult:
         tolerance=0.01, detail=f"uy={disp:.3e} (exp {expected:.3e})")
 
 
+def bench_3d_torsion_and_weak_axis() -> BenchmarkResult:
+    """3D cantilever under a weak-axis tip load.
+
+    Loading in local z exercises Iy (bending about y) and the (w, theta_y)
+    coupling whose sign was previously inverted, which made the 3D element
+    indefinite. The closed-form tip deflection is PL^3/(3 E Iy).
+    """
+    L, E, A, Iz, Iy, P = 4.0, 2.1e11, 0.02, 8.0e-4, 2.0e-4, 5000.0
+    mat, sec = _steel(E, A, Iz)
+    sec.Iy = Iy
+    sec.J = 1.0e-6
+    m = StructuralModel(id="c3d_w", name="3D weak axis", dimension="3D")
+    m.add_material(mat); m.add_section(sec)
+    m.add_node(Node(id="A", x=0, y=0, z=0, restraint=[True] * 6))
+    m.add_node(Node(id="B", x=L, y=0, z=0))
+    m.add_member(Member(id="M1", ni="A", nj="B", material_id="M0", section_id="S0", type="frame3d"))
+    m.add_nodal_load(NodalLoad(node_id="B", fz=P))
+    r = DirectStiffnessSolver(m).solve_static()
+    disp = r.displacements["B"][2]
+    expected = (P * L ** 3) / (3 * E * Iy)
+    rel = abs(disp - expected) / abs(expected)
+    return BenchmarkResult(
+        name="3D cantilever - weak-axis (Iz/Iy coupling) tip load",
+        passed=rel < 0.01, computed=disp, expected=expected, rel_error=rel,
+        tolerance=0.01, detail=f"uz={disp:.3e} (exp {expected:.3e})")
+
+
 def bench_ss_modal() -> BenchmarkResult:
     L, E, A, I, rho = 6.0, 2.1e11, 0.01, 3.0e-4, 7850.0
     mat, sec = _steel(E, A, I)
@@ -180,6 +207,7 @@ def run_benchmarks() -> List[BenchmarkResult]:
         bench_ss_udl(),
         bench_2bar_truss(),
         bench_3d_cantilever(),
+        bench_3d_torsion_and_weak_axis(),
         bench_ss_modal(),
     ]
 
