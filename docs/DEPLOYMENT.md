@@ -12,7 +12,7 @@ klaim keberhasilan.
 |---|---|---|
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
-| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_BNgkkqre6TYqA7vDThANo9PsFcGh` (commit `ef81094`), `READY` + `PROMOTED`, alias diberikan |
+| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_G5uN6Vw62kDShU11VCKbxnzAv5MF` (commit `21dbc00`), `READY` + `PROMOTED`, alias diberikan |
 | API di Vercel | **Aktif, terverifikasi di produksi** | `api/index.py`, runtime Python, 18 rute; benchmark 7/7 lulus di produksi, 17 penampang, 7 standar; GET/HEAD/POST/PUT/DELETE/OPTIONS dilayani |
 | API ↔ Supabase | **Terbukti hidup** | `/api/health` melaporkan `storage.status: ok`; function Vercel benar-benar membaca tabel `projects` (lihat §13) |
 
@@ -23,7 +23,7 @@ klaim keberhasilan.
 | Tujuan | URL |
 |---|---|
 | Aplikasi (production) | `https://civilconstruct-3d-enterprise.vercel.app` |
-| URL deployment aktif | `https://civilconstruct-3d-enterprise-f60wihrtd-akvisio-autohost.vercel.app` |
+| URL deployment aktif | `https://civilconstruct-3d-enterprise-2ct4rztzy-akvisio-autohost.vercel.app` |
 | Alias branch | `https://civilconstruct-3d-enterprise-git-arena-dabf9f-akvisio-autohost.vercel.app` |
 | API health | `https://civilconstruct-3d-enterprise.vercel.app/api/health` |
 | Supabase REST | `https://wvncqscywrhjznxbrxdj.supabase.co/rest/v1/` |
@@ -481,6 +481,20 @@ HEAD, rute tak dikenal tetap 404 JSON, dan CORS mengiklankan HEAD.
 Tes ini diverifikasi **gagal** dengan pesan `501 Unsupported method ('HEAD')`
 saat `do_HEAD` dihapus sementara, lalu hijau lagi setelah dipulihkan — jadi ia
 benar-benar menjaga regresi ini.
+
+**Verifikasi akhir setelah deploy `dpl_G5uN6Vw62kDShU11VCKbxnzAv5MF`:**
+
+| Permintaan | Sebelum | Sesudah |
+|---|---|---|
+| `curl -I /api/projects` (HEAD) | `501 Not Implemented` + HTML | `200`, header JSON, tanpa body |
+| `GET /api/projects` (URL polos) | data proyek terhapus | `[]` sesuai database |
+| `GET /api/health` | `probe_rows: 1` basi | `probe_rows: 0` benar |
+| `GET /api/benchmark/` | 7/7 | 7/7 |
+
+Hilangnya gejala basi **tanpa perlu query string** menutup pertanyaan yang
+tersisa: penyebabnya memang cache di alat pengujian, bukan di Vercel. Begitu
+alat itu menyegarkan entri URL polos, hasilnya langsung benar tanpa perubahan
+apa pun pada data atau konfigurasi.
 
 **Pelajaran yang dicatat.** Sebelum menyimpulkan "cache platform", periksa
 `X-Vercel-Cache` dan `Age`. Tanpa header respons, dua penyebab berbeda
