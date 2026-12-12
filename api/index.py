@@ -40,6 +40,26 @@ class ApiError(Exception):
         self.detail = detail
 
 
+def _forbidden_to_api_error(fn):
+    """Ubah `rbac.Forbidden` menjadi 403 pada batas router.
+
+    Tanpa ini, penolakan izin lolos ke penangan galat umum dan dilaporkan
+    sebagai 500 "Kesalahan server" — pengguna tidak akan pernah tahu bahwa
+    yang terjadi adalah penolakan hak akses, dan pemantauan akan salah
+    mengira ada kerusakan server.
+    """
+    from functools import wraps
+
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        try:
+            return fn(*a, **kw)
+        except rbac.Forbidden as e:
+            raise ApiError(403, str(e))
+
+    return wrapper
+
+
 def clean(v: Any) -> Any:
     """Ubah numpy scalar/array dan dataclass menjadi tipe JSON biasa.
 
@@ -560,6 +580,36 @@ def _authorize(headers, permission, *, entity="proyek", entity_id=None, action=N
     return principal
 
 
+def _guard_project(headers, permission, pid):
+    """Pastikan pelaku boleh menyentuh proyek `pid`. Mengembalikan principal.
+
+    Dipakai oleh baca, ubah, versi baru, dan hapus. Bila identitas tidak
+    dikirim, mode demonstrasi dipertahankan (kembalian None). Bila identitas
+    dikirim tetapi tidak sah -> 401. Bila proyek milik organisasi lain -> 403,
+    BUKAN 404: menyembunyikan keberadaan proyek akan membuat pengguna
+    mengira datanya hilang, padahal ia hanya tidak berhak.
+    """
+    principal = _principal(headers)
+    if _identity_headers_present(headers) and principal is None:
+        raise ApiError(401, "Header identitas tidak sah")
+    if principal is None:
+        return None
+
+    # Izin diperiksa SEBELUM menyentuh penyimpanan: penolakan 403 tidak boleh
+    # tertutup 503 ketika basis data belum dikonfigurasi.
+    rbac.require(principal, permission)
+    _need_store()
+    row = store.get_project(pid)
+    if row is None:
+        raise ApiError(404, "Proyek tidak ditemukan")
+    row_org = row.get("organization_id")
+    if row_org and row_org != principal.organization_id:
+        _audit(principal, f"{permission}:ditolak", "proyek", pid,
+               f"organisasi {row_org} bukan {principal.organization_id}")
+        raise ApiError(403, "Proyek milik organisasi lain")
+    return principal
+
+
 def _audit(principal, action, entity, entity_id=None, detail=None):
     """Tulis satu entri audit. Kegagalan audit tidak menggagalkan operasi."""
     if hasattr(store, "write_audit"):
@@ -598,6 +648,7 @@ def _epm_whoami(_p, _q, headers, _body):
 
 
 @route("GET", "api/epm/audit")
+@_forbidden_to_api_error
 def _epm_audit(_p, q, headers, _body):
     """Jejak audit organisasi pelaku. Perlu izin audit:read."""
     principal = _authorize(headers, "audit:read", entity="audit")
@@ -657,13 +708,36 @@ def _need_store():
 
 
 @route("GET", "api/projects")
-def _projects(_p, q, _b, _body):
+@_forbidden_to_api_error
+def _projects(_p, q, headers, _body):
+    """Daftar proyek. Bila identitas dikirim, cakupannya dibatasi organisasi.
+
+    Regresi yang ditutup di sini: sebelumnya `owner` diambil bulat-bulat dari
+    query string tanpa pemeriksaan. Siapa pun yang mengetahui nama owner lain
+    dapat membaca proyeknya. Kini:
+
+    * dengan identitas sah -> hanya proyek organisasi pelaku (`owner` diabaikan);
+    * tanpa identitas -> mode demonstrasi tetap jalan (owner=demo), dan
+      `owner` boleh dipilih; ini akses publik yang disengaja pada data demo;
+    * header identitas yang tidak sah -> 401, bukan turun ke mode demo.
+    """
+    principal = _principal(headers)
+    if _identity_headers_present(headers) and principal is None:
+        raise ApiError(401, "Header identitas tidak sah")
+
+    if principal is not None:
+        rbac.require(principal, "proyek:read")
+        _need_store()
+        rows = store.list_projects_for_org(principal.organization_id)
+        return 200, rows
+
     _need_store()
     owner = (q.get("owner", ["demo"])[0]) or "demo"
     return 200, store.list_projects(owner)
 
 
 @route("POST", "api/projects")
+@_forbidden_to_api_error
 def _project_create(_p, _q, headers, body):
     """Buat proyek. Bila identitas dikirim, izin DAN tenant ditegakkan.
 
@@ -704,7 +778,9 @@ def _project_create(_p, _q, headers, body):
 
 
 @route("GET", "api/projects/{pid}")
-def _project_get(p, _q, _b, _body):
+@_forbidden_to_api_error
+def _project_get(p, _q, headers, _body):
+    _guard_project(headers, "proyek:read", p["pid"])
     _need_store()
     row = store.get_project(p["pid"])
     if row is None:
@@ -713,16 +789,21 @@ def _project_get(p, _q, _b, _body):
 
 
 @route("PUT", "api/projects/{pid}")
-def _project_update(p, _q, _b, body):
+@_forbidden_to_api_error
+def _project_update(p, _q, headers, body):
+    principal = _guard_project(headers, "proyek:write", p["pid"])
     _need_store()
     row = store.update_project(p["pid"], (body or {}).get("name"), (body or {}).get("data"))
     if row is None:
         raise ApiError(404, "Proyek tidak ditemukan")
+    _audit(principal, "proyek:update", "proyek", p["pid"])
     return 200, row
 
 
 @route("POST", "api/projects/{pid}/version")
-def _project_version(p, _q, _b, body):
+@_forbidden_to_api_error
+def _project_version(p, _q, headers, body):
+    principal = _guard_project(headers, "proyek:version", p["pid"])
     _need_store()
     row = store.save_version(
         p["pid"], (body or {}).get("name", ""), (body or {}).get("data"),
@@ -730,23 +811,15 @@ def _project_version(p, _q, _b, body):
     )
     if row is None:
         raise ApiError(404, "Proyek induk tidak ditemukan")
+    _audit(principal, "proyek:version", "proyek", row.get("id"),
+           f"versi {row.get('version')} dari {p['pid']}")
     return 200, row
 
 
 @route("DELETE", "api/projects/{pid}")
+@_forbidden_to_api_error
 def _project_delete(p, _q, headers, _body):
-    principal = _principal(headers)
-    if _identity_headers_present(headers) and principal is None:
-        raise ApiError(401, "Header identitas tidak sah")
-    if principal is not None:
-        principal = _authorize(headers, "proyek:delete", entity_id=p["pid"],
-                               action="proyek:delete")
-        row = store.get_project(p["pid"])
-        row_org = (row or {}).get("organization_id")
-        if row and row_org and row_org != principal.organization_id:
-            _audit(principal, "proyek:delete:ditolak", "proyek", p["pid"],
-                   "proyek milik organisasi lain")
-            raise ApiError(403, "Proyek milik organisasi lain")
+    principal = _guard_project(headers, "proyek:delete", p["pid"])
     _need_store()
     if not store.delete_project(p["pid"]):
         raise ApiError(404, "Proyek tidak ditemukan atau gagal dihapus")

@@ -126,6 +126,28 @@ def list_projects(owner: str = "demo") -> List[Dict[str, Any]]:
     return list(latest.values())
 
 
+def list_projects_for_org(organization_id: str) -> List[Dict[str, Any]]:
+    """Daftar proyek satu organisasi, versi terbaru per nama.
+
+    Berbeda dari `list_projects(owner)` yang menyaring per pelaku, fungsi ini
+    menyaring per TENANT. Itulah batas keamanan yang benar: anggota satu
+    organisasi boleh berbagi proyek, organisasi lain tidak.
+    """
+    q = (
+        f"{TABLE}?select=*"
+        f"&organization_id=eq.{urllib.parse.quote(organization_id)}"
+        "&order=updated_at.desc&limit=500"
+    )
+    rows = _request("GET", q) or []
+    latest: Dict[str, Dict[str, Any]] = {}
+    for r in rows:
+        s = summary(r)
+        cur = latest.get(s["name"])
+        if cur is None or (s.get("version") or 0) > (cur.get("version") or 0):
+            latest[s["name"]] = s
+    return list(latest.values())
+
+
 def get_project(pid: str) -> Optional[Dict[str, Any]]:
     rows = _request("GET", f"{TABLE}?select=*&id=eq.{urllib.parse.quote(pid)}&limit=1") or []
     if not rows:

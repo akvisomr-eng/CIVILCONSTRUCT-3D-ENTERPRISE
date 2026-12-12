@@ -150,3 +150,53 @@ def test_audit_write_is_attempted_for_denials(port):
     status, _ = _req(port, "POST", "/api/projects",
                      {"name": "X", "data": {}}, VIEWER)
     assert status == 403
+
+
+# ---------------------------------------------------------------------------
+# Isolasi tenant pada rute proyek
+# ---------------------------------------------------------------------------
+def test_list_projects_rejects_invalid_identity(port):
+    """Header identitas tidak sah tidak boleh turun ke mode demonstrasi."""
+    status, data = _req(port, "GET", "/api/projects",
+                        headers={"X-User-Id": "saja"})
+    assert status == 401
+
+
+def test_list_projects_demo_mode_still_works(port):
+    """Tanpa identitas, mode demonstrasi tetap berjalan (503 penyimpanan)."""
+    status, _ = _req(port, "GET", "/api/projects")
+    assert status == 503
+
+
+def test_read_project_rejects_invalid_identity(port):
+    status, _ = _req(port, "GET", "/api/projects/abc",
+                     headers={"X-User-Id": "x", "X-Organization-Id": "y"})
+    assert status == 401
+
+
+def test_update_project_requires_write_permission(port):
+    """Viewer tidak boleh mengubah proyek, walau penyimpanan tidak tersedia."""
+    status, data = _req(port, "PUT", "/api/projects/abc",
+                        {"name": "X", "data": {}}, VIEWER)
+    assert status == 403
+    assert "proyek:write" in data["detail"]
+
+
+def test_new_version_requires_version_permission(port):
+    status, data = _req(port, "POST", "/api/projects/abc/version",
+                        {"name": "X", "data": {}}, VIEWER)
+    assert status == 403
+    assert "proyek:version" in data["detail"]
+
+
+def test_delete_project_requires_delete_permission(port):
+    """Engineer boleh menulis tetapi TIDAK boleh menghapus."""
+    status, data = _req(port, "DELETE", "/api/projects/abc", None, ENGINEER)
+    assert status == 403
+    assert "proyek:delete" in data["detail"]
+
+
+def test_admin_may_attempt_delete(port):
+    """Admin lolos izin hapus; yang tersisa hanya penyimpanan tidak tersedia."""
+    status, _ = _req(port, "DELETE", "/api/projects/abc", None, ADMIN)
+    assert status in (404, 503)
