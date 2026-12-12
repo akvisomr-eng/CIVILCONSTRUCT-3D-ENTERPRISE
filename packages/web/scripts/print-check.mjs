@@ -5,8 +5,9 @@
 import { JSDOM } from "jsdom";
 import fs from "node:fs";
 import path from "node:path";
-const jsFile = fs.readdirSync("dist/assets").find(f=>f.endsWith(".js"));
-const js = fs.readFileSync(path.join("dist/assets", jsFile), "utf8");
+import { buildBundle } from "./bundle-flatten.mjs";
+const assetsDir = "dist/assets";
+const chunkFiles = fs.readdirSync(assetsDir).filter(f => f.endsWith(".js"));
 const dom = new JSDOM('<!doctype html><html><body><div id="root"></div></body></html>', {
   runScripts:"dangerously", pretendToBeVisual:true, url:"http://localhost:5173/",
 });
@@ -17,7 +18,8 @@ window.IntersectionObserver = class {observe(){}unobserve(){}disconnect(){}};
 window.fetch = (i,init)=>fetch(String(i).startsWith("http")?String(i):`http://127.0.0.1:8000${i}`,init);
 window.scrollTo=()=>{};
 const doc = window.document;
-const s = doc.createElement("script"); s.textContent = js; doc.body.appendChild(s);
+const bundle = buildBundle(chunkFiles, (f) => fs.readFileSync(path.join(assetsDir, f), "utf8"));
+const s = doc.createElement("script"); s.textContent = bundle.code; doc.head.appendChild(s);
 const sleep=(ms)=>new Promise(r=>setTimeout(r,ms));
 const text=()=>doc.body.textContent.replace(/\s+/g," ");
 

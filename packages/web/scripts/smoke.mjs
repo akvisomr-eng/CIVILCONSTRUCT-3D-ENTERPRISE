@@ -10,13 +10,24 @@ import { JSDOM, VirtualConsole } from "jsdom";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { buildBundle } from "./bundle-flatten.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dist = path.join(here, "..", "dist");
 const html = fs.readFileSync(path.join(dist, "index.html"), "utf8");
-const jsFile = fs.readdirSync(path.join(dist, "assets")).find((f) => f.endsWith(".js"));
-const cssFile = fs.readdirSync(path.join(dist, "assets")).find((f) => f.endsWith(".css"));
-const js = fs.readFileSync(path.join(dist, "assets", jsFile), "utf8");
+const assetsDir = path.join(dist, "assets");
+
+// Read the entry script from index.html instead of guessing: lazy chunks (the 3D
+// viewport) also live in assets/ and would otherwise be picked first.
+const entryMatch = html.match(/<script[^>]*src="\/?(assets\/[^"]+\.js)"/);
+if (!entryMatch) {
+  console.error("Tidak menemukan <script type=module> di dist/index.html");
+  process.exit(1);
+}
+const jsFile = entryMatch[1].replace(/^assets\//, "");
+const entryBytes = Buffer.byteLength(fs.readFileSync(path.join(assetsDir, jsFile), "utf8"));
+const cssFile = fs.readdirSync(assetsDir).find((f) => f.endsWith(".css"));
+const chunkFiles = fs.readdirSync(assetsDir).filter((f) => f.endsWith(".js"));
 
 const API_BASE = "http://127.0.0.1:8000";
 const fails = [];
@@ -64,9 +75,17 @@ function check(name, cond) {
 window.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} };
 window.IntersectionObserver = class { observe() {} unobserve() {} disconnect() {} };
 
+// jsdom cannot run <script type="module"> nor fetch Vite's lazy chunks, so every
+// chunk is flattened into one classic script. Each chunk keeps its own IIFE
+// scope because minified identifiers repeat across chunks. Production keeps the
+// real lazy split; only the test's loading strategy changes.
+const bundle = buildBundle(chunkFiles, (f) => fs.readFileSync(path.join(assetsDir, f), "utf8"));
+
+// Inject into <head>: script source inside <body> would pollute body.textContent
+// and break every text assertion.
 const scriptEl = doc.createElement("script");
-scriptEl.textContent = js;
-doc.body.appendChild(scriptEl);
+scriptEl.textContent = bundle.code;
+doc.head.appendChild(scriptEl);
 
 await sleep(2500);
 
@@ -123,6 +142,22 @@ mBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(400);
 check("bending moment diagram paths drawn", doc.querySelectorAll("svg path").length > 0);
 check("diagram explained as reconstructed", /direkonstruksi dari gaya ujung/.test(text()));
+
+console.log("\n[6b] Anggaran bundle — three.js hanya diunduh saat dibutuhkan");
+// Guards the lazy split. If someone re-adds a manualChunks entry for three (or
+// imports it statically), modulepreload would drag ~900 kB into first paint and
+// the app shell would balloon back towards 1.2 MB.
+const SHELL_BUDGET = 400 * 1024;
+check(
+  "entry chunk stays under 400 kB",
+  entryBytes < SHELL_BUDGET && `entry ${Math.round(entryBytes / 1024)} kB`,
+);
+check("no modulepreload in index.html", !/rel="modulepreload"/.test(html));
+check(
+  "three.js is deferred to its own chunk",
+  chunkFiles.some((f) => f !== jsFile) &&
+    !fs.readFileSync(path.join(assetsDir, jsFile), "utf8").includes('from"./three'),
+);
 
 console.log("\n[7] 3D massing viewport mounts");
 const massing = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Massing 3D");

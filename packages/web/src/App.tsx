@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from "react";
 import {
   api, type AnalysisResult, type BenchmarkReport, type DemoMeta, type ProjectSummary,
   type RetainingWallDemo, type RoadEarthworkDemo, type Standard, type SteelSection,
@@ -14,7 +14,9 @@ import Explorer, { type Selection } from "./components/Explorer";
 import Properties from "./components/Properties";
 import ResultsPanel from "./components/ResultsPanel";
 import FrameViewport2D from "./components/FrameViewport2D";
-import MassingViewport3D from "./components/MassingViewport3D";
+// three.js is ~880 kB and is only needed when the 3D massing view is opened.
+// Loading it lazily keeps it off the critical path for every other screen.
+const MassingViewport3D = lazy(() => import("./components/MassingViewport3D"));
 import TerrainWorkspace from "./components/TerrainWorkspace";
 import StandardsWorkspace from "./components/StandardsWorkspace";
 import WorkspaceCatalog from "./components/WorkspaceCatalog";
@@ -442,12 +444,14 @@ export default function App() {
 
             {view === "massing" && (
               model ? (
-                <MassingViewport3D
-                  model={model}
-                  selected={selection.kind === "member" ? selection.id : null}
-                  onSelect={(id) => (id ? setSelection({ kind: "member", id }) : setSelection({ kind: null, id: null }))}
-                  showSlabs={showSlabs} showSupports={showSupports}
-                />
+                <Suspense fallback={<div className="empty" style={{ paddingTop: 80 }}>Memuat mesin 3D…</div>}>
+                  <MassingViewport3D
+                    model={model}
+                    selected={selection.kind === "member" ? selection.id : null}
+                    onSelect={(id) => (id ? setSelection({ kind: "member", id }) : setSelection({ kind: null, id: null }))}
+                    showSlabs={showSlabs} showSupports={showSupports}
+                  />
+                </Suspense>
               ) : <div className="empty" style={{ paddingTop: 80 }}>Muat model struktur untuk melihat massing 3D.</div>
             )}
 

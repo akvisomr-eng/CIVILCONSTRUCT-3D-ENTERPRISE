@@ -219,7 +219,7 @@ git status --short
   §6 butir 2.
 - Ganti kebijakan RLS `anon` dengan kebijakan berbasis pengguna sebelum rilis
   nyata.
-- Optimasi ukuran bundle (code-split three.js).
+- Optimasi ukuran bundle — **selesai**, lihat §11.
 
 ## 10. Perbaikan register standar (selesai)
 
@@ -250,3 +250,76 @@ dokumen cetak S-01.
   gagal (4) bila data lama dipulihkan, lulus (23 total) pada data benar.
 - `scripts/smoke.mjs` +3 asersi (47 total).
 - `scripts/print-check.mjs` +5 asersi (25 total).
+
+## 11. Optimasi ukuran bundle (selesai)
+
+### Masalah
+
+Seluruh aplikasi, termasuk three.js, sebelumnya dibundel menjadi satu chunk
+`index-*.js` sebesar **1 150 363 B (~1,1 MB)**. Setiap pengunjung mengunduh dan
+mem-parse mesin 3D hanya untuk melihat daftar proyek.
+
+### Penyebab dan perbaikan
+
+`three`, `@react-three/fiber`, dan `@react-three/drei` hanya dipakai oleh
+`src/components/MassingViewport3D.tsx`, yang dirender hanya ketika
+`view === "massing"`. Tampilan awal aplikasi adalah `"proyek"`
+(`App.tsx:57`), jadi viewport 3D tidak pernah diperlukan saat muat pertama.
+
+Perbaikan: `MassingViewport3D` sekarang diimpor secara lazy.
+
+```ts
+const MassingViewport3D = lazy(() => import("./components/MassingViewport3D"));
+// ...
+<Suspense fallback={<div className="empty">Memuat mesin 3D…</div>}>
+```
+
+### Hasil
+
+| | Sebelum | Sesudah |
+|---|---|---|
+| Chunk awal | 1 150 363 B | **245 520 B** (gzip 75,71 kB) |
+| Chunk 3D | — (ikut chunk awal) | 904,81 kB, diunduh saat viewport dibuka |
+| `modulepreload` di `index.html` | — | **0** |
+
+Chunk awal menyusut **~78,7 %**.
+
+### Jebakan: `manualChunks` justru merusak optimasi ini
+
+Percobaan pertama menamai chunk three.js lewat `build.rollupOptions.output.manualChunks`.
+Hasilnya menyesatkan: chunk `three-*.js` memang terpisah, **tetapi Vite tetap
+menulis `<link rel="modulepreload" href="/assets/three-*.js">` di `index.html`**,
+sehingga three.js kembali berada di jalur kritis muat pertama.
+
+Sebabnya, chunk yang diberi nama eksplisit dianggap dependensi entry, sehingga
+helper `__vite__mapDeps` menyertakannya. Rujukan ke three di offset ~131 chunk
+index bukan `import` statis, melainkan daftar dependensi itu.
+
+**Karena itu `manualChunks` sengaja tidak dipakai.** Code-splitting bawaan Vite
+(cukup `lazy()`) menghasilkan hasil optimal: chunk awal 245 kB tanpa preload.
+Komentar peringatan ada di `packages/web/vite.config.ts`, dan tiga asersi
+regresi menjaga agar hal ini tidak terulang:
+
+- chunk awal harus < 400 kB,
+- `index.html` tidak boleh memuat `rel="modulepreload"`,
+- chunk 3D harus terpisah dari chunk awal.
+
+### Dampak pada pengujian
+
+`smoke.mjs` dan `print-check.mjs` menjalankan hasil build di dalam jsdom. jsdom
+**tidak mengeksekusi `<script type="module">`** dan tidak dapat mengunduh chunk
+lazy, sehingga kedua skrip sebelumnya mengambil "file `.js` pertama" di
+`dist/assets` — yang kini justru chunk 3D — dan gagal.
+
+Loader tes kini memakai `scripts/bundle-flatten.mjs`, yang menggabungkan seluruh
+chunk menjadi satu skrip klasik:
+
+- tiap chunk dibungkus IIFE sendiri, karena nama minifed seperti `ve` hanya unik
+  di dalam chunk-nya,
+- `import`/`export` antar-chunk diubah menjadi referensi ke objek scope,
+- urutan chunk mengikuti dependensi (siklus diputus sewaktu ditelusuri),
+- skrip disuntikkan ke `<head>`, bukan `<body>`, agar `body.textContent` tidak
+  tercemar sumber JS dan asersi teks tetap sahih.
+
+Yang berubah hanya cara tes memuat kode; build produksi tetap ter-split.
+Verifikasi: smoke **49/49**, print-check **25/25**, pytest **23**, `tsc` 0 galat.

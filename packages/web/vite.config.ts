@@ -19,5 +19,16 @@ export default defineConfig({
     },
   },
   preview: { host: "0.0.0.0", port: 4173, allowedHosts: true },
-  build: { outDir: "dist", sourcemap: false },
+  build: {
+    outDir: "dist",
+    sourcemap: false,
+    // The 3D viewport pulls in three.js (~900 kB). It is imported lazily in
+    // App.tsx, so Rollup emits it as a separate on-demand chunk and the app
+    // shell stays at ~245 kB.
+    //
+    // Deliberately NO manualChunks here. Naming a "three" chunk makes it a
+    // dependency of the entry, which causes Vite to emit
+    // <link rel="modulepreload"> for it — i.e. it would be fetched on first
+    // paint again, silently undoing the lazy import.
+  },
 });
