@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_li
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import bim, concrete, demo_projects, geotech, hydraulics, rbac, sections, standards, steel, terrain  # noqa: E402
+from cengine import bim, cad2d, concrete, demo_projects, geotech, hydraulics, rbac, sections, standards, steel, terrain  # noqa: E402
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -369,6 +369,107 @@ def _hyd_detention(_p, _q, _b, body):
 def _hyd_tc(_p, _q, _b, body):
     """Waktu konsentrasi Kirpich (jam)."""
     return 200, _design_result(hydraulics.time_of_concentration_kirpich, body, ["length_km", "slope"])
+
+
+# ---- CAD 2D: mesin geometri gambar ----
+
+
+def _cad_coords(body, *keys):
+    """Ambil pasangan koordinat [x, y] dari body, dengan galat yang jelas."""
+    out = {}
+    for k in keys:
+        v = body.get(k)
+        if not (isinstance(v, (list, tuple)) and len(v) == 2):
+            raise ApiError(400, f"'{k}' harus berupa [x, y]")
+        try:
+            out[k] = (float(v[0]), float(v[1]))
+        except (TypeError, ValueError):
+            raise ApiError(400, f"'{k}' harus berisi angka")
+    return out
+
+
+@route("GET", "api/cad2d/demo")
+def _cad_demo(_p, _q, _b, _body):
+    """Gambar contoh SINTETIS: entitas, layer, extent, panjang total."""
+    d = cad2d.demo_drawing()
+    payload = d.as_dict()
+    payload["bbox"] = d.bbox()
+    payload["total_length"] = d.total_length()
+    return 200, clean(payload)
+
+
+@route("POST", "api/cad2d/offset")
+def _cad_offset(_p, _q, _b, body):
+    """Garis sejajar pada jarak tertentu. Field: start, end, distance, side."""
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    pts = _cad_coords(body, "start", "end")
+    if "distance" not in body:
+        raise ApiError(400, "Field wajib belum ada: distance")
+    try:
+        out = cad2d.offset_line(
+            cad2d.Line(pts["start"], pts["end"]),
+            float(body["distance"]), body.get("side", "left"))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    return 200, clean(out.as_dict())
+
+
+@route("POST", "api/cad2d/fillet")
+def _cad_fillet(_p, _q, _b, body):
+    """Busur transisi antara dua ruas garis lurus."""
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    pts = _cad_coords(body, "a1", "a2", "b1", "b2")
+    if "radius" not in body:
+        raise ApiError(400, "Field wajib belum ada: radius")
+    try:
+        res = cad2d.fillet_lines(
+            cad2d.Line(pts["a1"], pts["a2"]),
+            cad2d.Line(pts["b1"], pts["b2"]),
+            float(body["radius"]))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    if res.get("ok"):
+        res = dict(res)
+        res["arc"] = res["arc"].as_dict()
+    return 200, clean(res)
+
+
+@route("POST", "api/cad2d/trim")
+def _cad_trim(_p, _q, _b, body):
+    """Potong garis di antara dua titik potong (boleh salah satu kosong)."""
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    pts = _cad_coords(body, "start", "end")
+    cuts = {}
+    for k in ("cut_a", "cut_b"):
+        v = body.get(k)
+        if v is None:
+            cuts[k] = None
+        else:
+            if not (isinstance(v, (list, tuple)) and len(v) == 2):
+                raise ApiError(400, f"'{k}' harus [x, y] atau null")
+            cuts[k] = (float(v[0]), float(v[1]))
+    try:
+        out = cad2d.trim_line(cad2d.Line(pts["start"], pts["end"]), cuts["cut_a"], cuts["cut_b"])
+    except ValueError as e:
+        raise ApiError(400, str(e))
+    if out is None:
+        return 200, {"ok": False, "reason": "Tidak ada bagian garis yang tersisa"}
+    return 200, {"ok": True, "line": clean(out.as_dict())}
+
+
+@route("GET", "api/cad2d/demo/plan")
+def _cad_plan(_p, _q, _b, _body):
+    """Denah contoh sebagai data gambar + dimensi terukur."""
+    d = cad2d.demo_drawing()
+    dims = [e.as_dict() for e in d.entities if isinstance(e, cad2d.Dimension)]
+    return 200, clean({
+        "drawing": d.as_dict(),
+        "dimensions": dims,
+        "bbox": d.bbox(),
+    })
 
 
 # ---- BIM: entitas, jadwal, denah, clash, IFC ----
