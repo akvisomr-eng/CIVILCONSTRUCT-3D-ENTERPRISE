@@ -12,7 +12,7 @@ klaim keberhasilan.
 |---|---|---|
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
-| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_DekA3rEEMu7rv6PTrfwduYXQgmey` (commit `9a61bd2`), `READY` + `PROMOTED`, alias diberikan |
+| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_BNgkkqre6TYqA7vDThANo9PsFcGh` (commit `ef81094`), `READY` + `PROMOTED`, alias diberikan |
 | API di Vercel | **Aktif, terverifikasi di produksi** | `api/index.py`, runtime Python, 18 rute; benchmark 7/7 lulus di produksi, 17 penampang, 7 standar |
 | API ↔ Supabase | **Terbukti hidup** | `/api/health` melaporkan `storage.status: ok`; function Vercel benar-benar membaca tabel `projects` (lihat §13) |
 
@@ -234,8 +234,12 @@ git status --short
   nyata.
 - Optimasi ukuran bundle — **selesai**, lihat §11.
 - Pin versi Python — **selesai**, lihat §12.
-- Cache header pada fungsi API — **selesai**, lihat §13 (ditemukan lewat
-  verifikasi produksi).
+- Cache header pada fungsi API — **kode selesai, verifikasi belum tuntas.**
+  Handler dan `vercel.json` kini sepakat mengirim
+  `no-store, no-cache, max-age=0, must-revalidate`, tetapi URL polos
+  `/api/projects` masih menyajikan data terhapus. Tidak dapat dipisahkan dari
+  sandbox apakah ini cache edge atau cache alat uji. Butuh `curl -I` di luar
+  sandbox; lihat §13.
 - Pemindahan region function ke `sin1` (keputusan produk, belum diambil).
 
 ## 10. Perbaikan register standar (selesai)
@@ -408,6 +412,57 @@ self.send_header("Cache-Control", "no-store, max-age=0")
 Tidak lagi bergantung pada konfigurasi platform. Diuji lokal dengan memeriksa
 header yang benar-benar terkirim (`_json` dipanggil dengan mock), dan akan
 diverifikasi ulang di produksi setelah deploy.
+
+### Status akhir masalah cache: sebagian terselesaikan, satu bagian belum
+
+Perlu dinyatakan jujur, karena ini belum tuntas sepenuhnya.
+
+**Yang sudah benar.** Handler kini mengirim
+`Cache-Control: no-store, no-cache, max-age=0, must-revalidate` pada setiap
+respons, dan `vercel.json` mendeklarasikan nilai yang sama. Keduanya dijaga
+`tests/test_api_headers.py` (5 tes) agar tidak menyimpang. Deployment
+`dpl_BNgkkqre6TYqA7vDThANo9PsFcGh` (commit `ef81094`) sudah membawa header itu.
+
+**Yang masih terbukti.** `GET /api/projects` pada URL **polos** masih
+mengembalikan proyek yang sudah dihapus dari Supabase, sementara:
+
+| Permintaan | Hasil | Tafsir |
+|---|---|---|
+| `/api/projects` | proyek terhapus muncul | salinan basi disajikan |
+| `/api/projects?` (query kosong) | `[]` | benar |
+| `/api/projects?fresh=1` | `[]` | benar |
+
+Artinya penyajian basi **bergantung pada URL**, bukan pada isi data: hanya URL
+tanpa query string yang terkena.
+
+**Yang belum dapat dipastikan dari sandbox.** Saya tidak bisa memisahkan dua
+kemungkinan ini tanpa informasi header respons:
+
+1. edge Vercel masih memegang salinan `200` lama dan menyajikannya hanya pada
+   URL kanonik;
+2. alat pengambil halaman yang saya pakai menyimpan sendiri hasil URL polos,
+   sementara URL dengan query dianggap kunci berbeda.
+
+Keduanya menghasilkan gejala yang sama persis dari sini, dan `fetch_page`
+tidak memberi header respons, jadi tidak ada cara membedakannya lewat alat ini.
+Egress sandbox ke `*.vercel.app` diblokir sehingga `curl -I` tidak mungkin.
+
+**Dampak nyata.** Kalau (1) yang benar, pengguna bisa melihat daftar proyek
+basi di aplikasi pada permintaan pertama setelah perubahan data. Kalau (2),
+produksi sebenarnya sudah benar dan gejalanya artefak pengujian.
+
+**Cara memastikan (butuh satu langkah di luar sandbox):**
+
+```bash
+curl -sSI https://civilconstruct-3d-enterprise.vercel.app/api/projects
+# periksa: x-vercel-cache: HIT|MISS|STALE, dan age:
+# Bila HIT dengan age besar -> kemungkinan (1) benar.
+```
+
+Bila ternyata (1), penyelesaiannya bukan di kode aplikasi melainkan di lapisan
+platform: purge cache deployment di dasbor Vercel, atau berhenti memakai rute
+GET tanpa query untuk data yang berubah (misalnya menambahkan parameter versi
+skema pada setiap permintaan daftar proyek).
 
 ### Pengaman cermin mesin
 
