@@ -12,7 +12,7 @@ klaim keberhasilan.
 |---|---|---|
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
-| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_H5EZ38CcPQmdqYFQaU354PpZwziW` (commit `fee9704`), `READY` + `PROMOTED`, alias diberikan |
+| Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_Ew3vuJZpNaGCz3ooveViE4YyACCc` (commit `f9bc1d4`), `READY` + `PROMOTED`, alias diberikan |
 | API di Vercel | **Terpasang, diuji lokal** | `api/index.py`, runtime Python, 18 rute, mesin `cengine` ikut dibundel |
 | API ↔ Supabase | **Belum diverifikasi end-to-end** | Callback PostgREST belum pernah dijalankan dari function Vercel (lihat §6) |
 
@@ -23,7 +23,7 @@ klaim keberhasilan.
 | Tujuan | URL |
 |---|---|
 | Aplikasi (production) | `https://civilconstruct-3d-enterprise.vercel.app` |
-| URL deployment aktif | `https://civilconstruct-3d-enterprise-b7184n0w0-akvisio-autohost.vercel.app` |
+| URL deployment aktif | `https://civilconstruct-3d-enterprise-ihqnksmei-akvisio-autohost.vercel.app` |
 | Alias branch | `https://civilconstruct-3d-enterprise-git-arena-dabf9f-akvisio-autohost.vercel.app` |
 | API health | `https://civilconstruct-3d-enterprise.vercel.app/api/health` |
 | Supabase REST | `https://wvncqscywrhjznxbrxdj.supabase.co/rest/v1/` |
@@ -117,19 +117,40 @@ Terverifikasi dengan query: 16 kolom pada 2 tabel, `relrowsecurity = true`,
    TLS sebelum mencapai PostgREST. Karena itu status `storage` pada
    `/api/health` di deployment **belum dapat dipastikan**. Jika hasilnya
    `key_rejected` atau `table_missing`, lihat §7.
-2. **Integrasi GitHub di Vercel tidak tersedia** untuk akun ini
-   (`To link a GitHub repository, you need to install the GitHub integration
-   first`). Deploy dilakukan lewat API deploy GitHub-pinned, bukan auto-deploy
-   saat push. **Push berikutnya tidak otomatis membangun ulang.**
-3. **Tidak ada auto-deploy.** Setiap rilis perlu `create_deployment` dengan
+2. **Repo tertaut, tetapi auto-deploy dimatikan.** Koreksi terhadap catatan
+   sebelumnya: integrasi GitHub **sudah terpasang**. Proyek kini memiliki
+   `link` yang sah ke `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`
+   (`repoId 1493692966`, `productionBranch: main`, `gitCredentialId
+   cred_d20d54…`), ditambahkan 10:07 UTC.
+
+   Yang mematikan auto-deploy adalah dua bendera pada
+   `gitProviderOptions`:
+
+   | Bendera | Nilai | Akibat |
+   |---|---|---|
+   | `createDeployments` | `"disabled"` | Vercel tidak membuat deployment dari event Git |
+   | `disableRepositoryDispatchEvents` | `true` | Vercel tidak mendengar event push sama sekali |
+
+   **Bukti empiris:** commit `f9bc1d4` di-push ke branch pada 10:03 UTC.
+   Daftar deployment berisi tepat empat entri — semuanya dibuat manual lewat
+   `create_deployment`. Tidak ada satu pun deployment yang lahir dari push.
+   Saat itu deploy terakhir menyatakan SHA `fee9704` sementara branch sudah di
+   `f9bc1d4`; saya lakukan deploy manual sehingga keduanya kembali sama.
+
+   **Cara mengaktifkan:** di dasbor Vercel → Project Settings → Git →
+   aktifkan *Deploy on push* / "Create deployments from Git". Connector Vercel
+   yang tersedia tidak mengekspos `gitProviderOptions` (tidak ada tool update
+   untuknya), jadi ini langkah manual satu kali di dasbor.
+3. **Selama auto-deploy mati**, setiap rilis perlu `create_deployment` dengan
    `git_source` menunjuk commit yang diinginkan.
 4. **Satu deployment percobaan berstatus ERROR** (`dpl_WBjBMDc6…`,
    `missing_lock_file`) sejak sebelum deploy Git berhasil. Itu deploy uji
    berbasis file, bukan deploy produksi. Produksi aktif adalah
-   `dpl_H5EZ38CcPQmdqYFQaU354PpZwziW`.
+   `dpl_Ew3vuJZpNaGCz3ooveViE4YyACCc`.
    Riwayat: `dpl_AxCM9vsTKviWeKMvBgeHhY5ADQnF` (commit `8070431`) READY lebih
-   dulu, digantikan `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY` (commit `8eaca00`),
-   lalu digantikan deployment di atas.
+   dulu, digantikan `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY` (commit `8eaca00`), digantikan
+   `dpl_H5EZ38CcPQmdqYFQaU354PpZwziW` (commit `fee9704`), lalu digantikan
+   deployment di atas.
 5. **Deployment berumur 30 hari** menurut pengaturan akun
    (`deploymentExpiration.expirationDays: 30`).
 6. **Region tunggal `iad1`.** Latensi dari Indonesia tinggi; Supabase berada di
@@ -193,7 +214,9 @@ git status --short
 ## 9. Yang masih terbuka
 
 - Verifikasi `/api/health` di production (butuh akses jaringan ke domain Vercel).
-- Pasang integrasi GitHub di Vercel agar push memicu deploy otomatis.
+- Aktifkan *Deploy on push* di dasbor Vercel (Settings → Git). Repo sudah
+  tertaut; hanya bendera `gitProviderOptions` yang masih mematikannya. Lihat
+  §6 butir 2.
 - Ganti kebijakan RLS `anon` dengan kebijakan berbasis pengguna sebelum rilis
   nyata.
 - Optimasi ukuran bundle (code-split three.js).
