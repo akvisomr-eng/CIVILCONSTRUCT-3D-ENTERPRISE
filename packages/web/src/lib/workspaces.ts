@@ -456,10 +456,20 @@ export const WORKSPACES: Workspace[] = [
     name: "Digital Twin",
     nameEn: "Digital Twin",
     group: "Digital",
-    status: "direncanakan",
-    summary: "Belum diimplementasikan. Tidak ada sensor atau data live yang terhubung.",
-    done: [],
-    gaps: ["Integrasi sensor/JSON", "Ambang batas & alarm", "Riwayat pemantauan", "Perbandingan as-built vs desain"],
+    status: "sebagian",
+    summary:
+      "Banding as-built vs desain dan evaluasi ambang batas berjalan dari data yang Anda kirim. Tidak ada sensor terhubung — modul tidak berpura-pura memilikinya.",
+    done: [
+      "Deviasi as-built vs desain (dx, dy, dz, planar, total) + tingkat keparahan",
+      "Daftar tindak lanjut pemantauan terurut deviasi",
+      "Evaluasi ambang peringatan/alarm per kanal + deteksi kanal tak termonitor",
+    ],
+    gaps: [
+      "Koneksi sensor / MQTT / riwayat waktu nyata (tidak ada perangkat terhubung)",
+      "Penyimpanan deret waktu & dasbor pemantauan",
+      "Kalibrasi model (update properti dari data terukur)",
+      "Perbandingan otomatis terhadap BIM per elemen (kini per titik survei)",
+    ],
   },
   {
     no: 21,
@@ -467,10 +477,21 @@ export const WORKSPACES: Workspace[] = [
     name: "Integrasi Drone & Point Cloud",
     nameEn: "Drone and Point Cloud Integration",
     group: "Digital",
-    status: "direncanakan",
-    summary: "Belum diimplementasikan. Impor LAS/LAZ/XYZ belum ada.",
-    done: ["Terain grid dapat mewakili hasil sampling (manual)"],
-    gaps: ["Impor point cloud", "Rekonstruksi mesh", "Orthofoto", "Indikator kualitas data"],
+    status: "sebagian",
+    summary:
+      "Pengolahan point cloud yang Anda berikan: indikator kualitas, grid DTM (IDW) dengan volume galian/timbunan, dan rencana terbang. Tidak ada kendali drone maupun penerbangan.",
+    done: [
+      "Indikator kualitas cloud: kepadatan (titik/m²), cakupan, hitungan klasifikasi",
+      "Grid DTM inverse-distance-weighting + volume galian/timbunan",
+      "Rencana terbang: jarak jalur, jumlah jalur, panjang terbang, jumlah foto",
+      "Jarak titik kueri ke cloud terdekat (cek deviasi)",
+    ],
+    gaps: [
+      "Pembacaan berkas LAS/LAZ/PCD biner (butuh pustaka khusus; titik harus dikirim sebagai data)",
+      "Rekonstruksi mesh/triangulasi & orthofoto",
+      "Kendali/telemetri drone dan rencana misi otomatis",
+      "Akurasi absolut (RMSE GCP) — butuh titik kontrol",
+    ],
   },
   {
     no: 22,
@@ -491,9 +512,19 @@ export const WORKSPACES: Workspace[] = [
     group: "Biaya & Mutu",
     status: "sebagian",
     summary:
-      "Jadwal elemen (volume & berat) dihitung dari geometri nyata dan dapat dicetak. Harga satuan dan BOQ belum ada.",
-    done: ["Volume & berat per anggota dari A × L × ρ", "Rekap per penampang (jadwal material)"],
-    gaps: ["Harga satuan & AHSP", "BOQ & WBS", "Bekisting, besi tulangan, arsitektur", "Faktor susut/waste"],
+      "Jadwal elemen (volume & berat) dihitung dari geometri nyata, dan BOQ dapat disusun dari basis data harga Anda sendiri.",
+    done: [
+      "Volume & berat per anggota dari A × L × ρ",
+      "Rekap per penampang (jadwal material)",
+      "BOQ: volume × harga satuan dari harga bersumber (lihat #24)",
+    ],
+    gaps: [
+      "Analisa harga satuan (AHSP) per item pekerjaan",
+      "WBS & struktur rincian biaya",
+      "Bekisting, besi tulangan, arsitektur",
+      "Faktor susut/waste",
+      "Tarik volume BIM → BOQ otomatis (kini volume diinput)",
+    ],
     view: "cetak",
   },
   {
@@ -502,11 +533,21 @@ export const WORKSPACES: Workspace[] = [
     name: "Estimasi Biaya Konstruksi",
     nameEn: "Construction Cost Estimation",
     group: "Biaya & Mutu",
-    status: "direncanakan",
+    status: "sebagian",
     summary:
-      "Sengaja belum ada. Harga pasar tidak boleh dikarang; harga harus berasal dari basis data harga resmi pengguna.",
-    done: [],
-    gaps: ["Basis data harga (tanggal & sumber)", "Faktor lokasi", "Analisa harga satuan", "Anggaran & variansi"],
+      "Aritmetika biaya berjalan di atas harga MILIK ANDA: harga tanpa sumber & tanggal ditolak, baris tanpa harga menggagalkan perhitungan, bukan dianggap nol.",
+    done: [
+      "Basis data harga wajib bersumber (AHSP/kontrak/penawaran) + tanggal berlaku",
+      "BOQ: volume x harga satuan, rekap per satuan, overhead & pajak",
+      "Analisis varians: PV, EV, AC, CV, SV, CPI, SPI",
+      "Prakiraan biaya akhir (EAC/ETC/VAC) dengan asumsi dinyatakan",
+    ],
+    gaps: [
+      "Analisa harga satuan (AHSP) lengkap: upah, bahan, alat per item",
+      "Faktor lokasi/waktu dan indeks harga",
+      "Integrasi otomatis volume BIM → BOQ (kini volume diinput)",
+      "WBS, jadwal pembayaran, dan kurva biaya proyek tersimpan",
+    ],
   },
   {
     no: 25,
@@ -558,11 +599,22 @@ export const WORKSPACES: Workspace[] = [
     name: "Kopilot AI Teknik",
     nameEn: "Engineering AI Copilot",
     group: "Kecerdasan & Dokumen",
-    status: "direncanakan",
+    status: "sebagian",
     summary:
-      "Belum diimplementasikan. Sesuai aturan produk, AI hanya boleh menyarankan — tidak pernah menyatakan aman.",
-    done: [],
-    gaps: ["Deteksi tumpuan hilang/mekanisme", "Penjelasan perilaku struktur", "Optimasi alternatif", "Asumsi wajib dilabeli"],
+      "Analisis berbasis aturan (bukan model bahasa) yang hanya menyarankan: setiap keluaran diperiksa dan ditolak bila menyatakan struktur aman.",
+    done: [
+      "Pemeriksaan model: simpul/batang/material/penampang hilang, batang panjang nol",
+      "Deteksi tumpuan hilang & mekanisme (matriks singular) sebagai temuan KRITIS",
+      "Tinjau hasil solver: perpindahan, batang aksial/momen ekstrem, rekap reaksi",
+      "Saran alternatif berbasis rasio lendutan, selalu dengan langkah hitung ulang",
+      "Penjaga aturan produk: klaim 'aman/layak pakai' otomatis ditolak",
+    ],
+    gaps: [
+      "Penjelasan bahasa alami (tanpa LLM; repo ini tidak memuat model bahasa)",
+      "Optimasi otomatis multi-variabel (hanya saran arah perbaikan)",
+      "Pengetahuan standar per wilayah yang dapat dikutip",
+      "Uji coba pada model pengguna nyata di luar contoh",
+    ],
   },
   {
     no: 28,

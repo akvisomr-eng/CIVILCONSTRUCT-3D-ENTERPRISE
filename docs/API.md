@@ -343,3 +343,143 @@ Mengembalikan `score`, `level`, dan `required_action`. Di luar `1..5` → `400`.
 > respons yang menyatakan pekerjaan atau struktur "aman" — keputusan akhir
 > tetap pada pengawas/ahli K3. Aturan ini diuji otomatis di
 > `tests/test_quality.py` dan `tests/test_api_schedule_quality.py`.
+
+---
+
+## Manajemen biaya (#24)
+
+> **Aturan produk:** modul ini **tidak pernah mengarang harga pasar**. Setiap
+> item harga wajib membawa `source` (AHSP/kontrak/penawaran) dan
+> `effective_date`; tanpanya permintaan ditolak `400`.
+
+### `GET /api/cost/demo/price-book`
+Basis data harga **contoh sintetis** (sumber berbunyi `CONTOH SINTETIS — bukan
+harga pasar`). Hanya untuk mencoba alur.
+
+### `GET /api/cost/demo/bq`
+BOQ contoh: subtotal, overhead 10%, pajak 11%.
+
+### `POST /api/cost/bq`
+```json
+{
+  "prices": [
+    { "code": "A.02", "description": "Beton fc' 25", "unit": "m3",
+      "unit_price": 1150000, "source": "AHSP Kab. X 2026",
+      "effective_date": "2026-01-01" }
+  ],
+  "lines": [
+    { "code": "1.2", "description": "Beton struktur", "unit": "m3",
+      "quantity": 62.5, "price_code": "A.02" }
+  ],
+  "overhead_percent": 10,
+  "tax_percent": 11
+}
+```
+Baris dengan `price_code` yang tidak ada **menggagalkan** perhitungan —
+bukan diisi nol.
+
+### `POST /api/cost/earned-value`
+```json
+{ "bac": 1000000, "planned_progress": 50, "actual_progress": 40, "actual_cost": 380000 }
+```
+Mengembalikan `pv`, `ev`, `ac`, `cv`, `sv`, `cpi`, `spi`. CPI/SPI bernilai
+`null` bila pembagi nol (bukan dianggap 1).
+
+---
+
+## Digital twin (#20)
+
+Tidak ada sensor yang terhubung. Semua masukan adalah data yang dikirim
+pengguna.
+
+### `GET /api/twin/demo/as-built` · `POST /api/twin/as-built`
+```json
+{
+  "points": [
+    { "element_id": "K1", "design": [0, 0, 0], "as_built": [3, 4, 12],
+      "point_label": "as kolom K1" }
+  ],
+  "tolerance": 10,
+  "warning_factor": 0.5
+}
+```
+Klasifikasi: `sesuai` (≤ 5 mm), `perhatian` (≤ 10 mm), `menyimpang` (> 10 mm)
+untuk nilai bawaan. `sesuai` berarti **cocok dengan toleransi**, bukan
+pernyataan aman.
+
+### `POST /api/twin/thresholds`
+```json
+{ "readings": { "settlement": [1.2, 3.4, 9.9] },
+  "rules": [ { "channel": "settlement", "unit": "mm",
+               "warning": 5, "alarm": 10, "direction": "above" } ] }
+```
+`direction` `above`/`below`. Ambang terbalik ditolak `400`. Kanal yang tidak
+punya aturan dilaporkan pada `unmonitored_channels`.
+
+---
+
+## Drone & point cloud (#21)
+
+Modul **tidak** men-decode LAS/LAZ biner dan **tidak** mengendalikan drone;
+titik dikirim sebagai data.
+
+### `GET /api/pointcloud/demo/quality` · `POST /api/pointcloud/quality`
+```json
+{ "points": [[0,0,0],[10,0,0],[0,10,0],[10,10,0]],
+  "classification": [2,2,2,2], "min_density": 50 }
+```
+Kepadatan = jumlah titik / luas tapak bounding box. Cakupan nol → kepadatan
+`null`, bukan `0`.
+
+### `POST /api/pointcloud/dtm`
+```json
+{ "points": [[0,0,90],[10,0,90]], "cell_size": 5,
+  "power": 2, "neighbours": 4, "reference_z": 100 }
+```
+Grid IDW deterministik + `cut_volume_m3` / `fill_volume_m3` relatif terhadap
+`reference_z`. Grid > 250.000 sel ditolak `400`.
+
+### `POST /api/pointcloud/flight-plan`
+```json
+{ "area_width_m": 200, "area_length_m": 300, "altitude_m": 80,
+  "camera_hfov_deg": 84, "overlap_percent": 70, "sidelap_percent": 60 }
+```
+Model kamera pinhole tegak lurus arah terbang. Batere, transit, dan angin
+belum diperhitungkan (dinyatakan di `notes`).
+
+---
+
+## Kopilot teknik (#27)
+
+> **Aturan produk:** kopilot **hanya menyarankan**. Setiap keluaran diperiksa
+> oleh `assert_no_safety_claim`; frasa `aman`, `selamat`, `layak pakai`,
+> `boleh dipakai`, `terjamin` ditolak kecuali berada dalam kalimat
+> penyangkalan. Pelanggaran melempar galat, bukan sekadar peringatan.
+
+Ini **bukan** model bahasa. Repo tidak memuat LLM; analisisnya deterministik
+berbasis aturan.
+
+### `GET /api/copilot/demo`
+Pemeriksaan + tinjauan pada model demo.
+
+### `POST /api/copilot/review`
+```json
+{ "model": { ...model sesuai /api/analysis/run... }, "drift_limit": 0.005 }
+```
+Kode temuan utama:
+
+| Kode | Arti |
+|------|------|
+| `M-010` | tidak ada tumpuan → **kritis** |
+| `M-003`/`M-004` | batang menunjuk simpul yang tidak ada |
+| `M-005`/`M-006` | material/penampang tidak ada |
+| `M-007` | batang panjang nol |
+| `S-001` | matriks singular (mekanisme) → **kritis** |
+| `S-010` | perpindahan melampaui `drift_limit` pengguna |
+| `S-020`/`S-021` | batang aksial/momen terbesar |
+| `A-001`/`A-002` | asumsi yang wajib dibaca |
+
+> **Perbaikan solver:** model tanpa tumpuan sebelumnya dilaporkan
+> `converged` dengan perpindahan ~3.2×10¹¹ m. Kini `solve_static` menandai
+> `singular-matrix` bila tidak ada DOF tertahan atau `cond(Kff) > 1e12`, dengan
+> catatan `MODEL TIDAK STABIL` pada `notes`.

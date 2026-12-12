@@ -344,12 +344,28 @@ class DirectStiffnessSolver:
         Kfp = self.K[np.ix_(free, cons)] if cons else np.zeros((len(free), 0))
         Up = np.array([prescribed.get(c, 0.0) for c in cons])
         Ff = F[free] - Kfp @ Up if cons else F[free]
-        try:
-            Uf = np.linalg.solve(Kff, Ff)
-            status = "converged"
-        except np.linalg.LinAlgError:
+        # Stability guard: a structure with no support at all (or with a
+        # mechanism) gives a singular / near-singular Kff that numpy may still
+        # "solve", returning enormous displacements instead of raising.
+        # Detect it explicitly so the result is never silently wrong.
+        status = "converged"
+        singular_reason = ""
+        if self.N and not cons:
+            singular_reason = "tidak ada DOF tertahan (model tanpa tumpuan)"
+        elif len(free) and Kff.size:
+            cond = np.linalg.cond(Kff)
+            if not np.isfinite(cond) or cond > 1e12:
+                singular_reason = f"matriks kekakuan nyaris singular (cond={cond:.3g})"
+        if singular_reason:
             Uf = np.zeros(len(free))
             status = "singular-matrix"
+        else:
+            try:
+                Uf = np.linalg.solve(Kff, Ff)
+                status = "converged"
+            except np.linalg.LinAlgError:
+                Uf = np.zeros(len(free))
+                status = "singular-matrix"
         U = np.zeros(self.N)
         for i, dof in enumerate(free):
             U[dof] = Uf[i]
@@ -381,7 +397,9 @@ class DirectStiffnessSolver:
             dimension=self.dim, solver_status=status, dof_count=self.N,
             displacements=displacements, reactions=reactions,
             member_forces=member_forces, max_displacement=max_disp,
-            notes="Linear static analysis. Reactions computed as K·U − F at constrained DOFs.",
+            notes=("Linear static analysis. Reactions computed as K·U − F at constrained DOFs."
+                   + (f" MODEL TIDAK STABIL: {singular_reason}; hasil tidak boleh dipakai."
+                      if singular_reason else "")),
             metadata={"case": case, "include_self_weight": include_self_weight},
         )
 

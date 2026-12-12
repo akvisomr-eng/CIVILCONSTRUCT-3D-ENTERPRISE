@@ -23,8 +23,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_li
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import (bim, cad2d, concrete, demo_projects, fabrication, geotech, hydraulics,  # noqa: E402
-                     quality, rbac, schedule4d, sections, standards, steel, terrain)
+from cengine import (bim, cad2d, concrete, copilot, cost, demo_projects, fabrication,  # noqa: E402
+                     geotech, hydraulics, pointcloud, quality, rbac, schedule4d,
+                     sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -661,6 +662,244 @@ def _qc_strength(_p, _q, _b, body):
         raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
     except (TypeError, ValueError) as e:
         raise ApiError(400, str(e))
+
+
+# ---- manajemen biaya (#24) ----
+@route("GET", "api/cost/demo/price-book")
+def _cost_book(_p, _q, _b, _body):
+    """Basis data harga CONTOH SINTETIS — bukan harga pasar."""
+    return 200, clean(cost.price_book(cost.demo_price_book()))
+
+
+@route("GET", "api/cost/demo/bq")
+def _cost_bq(_p, _q, _b, _body):
+    """Bill of quantities contoh: volume x harga satuan + overhead & pajak."""
+    book = cost.price_book(cost.demo_price_book())
+    return 200, clean(cost.bill_of_quantities(cost.demo_bq(), book,
+                                              overhead_percent=10.0, tax_percent=11.0))
+
+
+@route("POST", "api/cost/bq")
+def _cost_bq_user(_p, _q, _b, body):
+    """BOQ dari harga MILIK PENGGUNA. Setiap item wajib punya 'source' & tanggal.
+
+    Body: {"prices":[{"code","description","unit","unit_price","source",
+           "effective_date"}],
+           "lines":[{"code","description","unit","quantity","price_code"}],
+           "overhead_percent":0,"tax_percent":0}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    prices = body.get("prices")
+    lines = body.get("lines")
+    if not isinstance(prices, list) or not prices:
+        raise ApiError(400, "Field 'prices' wajib berupa daftar tidak kosong")
+    if not isinstance(lines, list) or not lines:
+        raise ApiError(400, "Field 'lines' wajib berupa daftar tidak kosong")
+    try:
+        items = [cost.PriceItem(
+            code=str(p["code"]), description=str(p["description"]),
+            unit=str(p["unit"]), unit_price=float(p["unit_price"]),
+            source=str(p["source"]), effective_date=str(p["effective_date"])) for p in prices]
+        bq = [cost.BQLine(code=str(l["code"]), description=str(l.get("description", "")),
+                          unit=str(l["unit"]), quantity=float(l["quantity"]),
+                          price_code=str(l["price_code"])) for l in lines]
+        book = cost.price_book(items)
+        return 200, clean(cost.bill_of_quantities(
+            bq, book, overhead_percent=float(body.get("overhead_percent", 0.0)),
+            tax_percent=float(body.get("tax_percent", 0.0))))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/cost/earned-value")
+def _cost_ev(_p, _q, _b, body):
+    """Analisis varians. Body: {"bac","planned_progress","actual_progress","actual_cost"}."""
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        return 200, clean(cost.earned_value(
+            bac=float(body["bac"]), planned_progress=float(body["planned_progress"]),
+            actual_progress=float(body["actual_progress"]),
+            actual_cost=float(body.get("actual_cost", 0.0))))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+# ---- digital twin (#20) ----
+@route("GET", "api/twin/demo/as-built")
+def _twin_demo(_p, _q, _b, _body):
+    """Banding as-built vs desain pada titik survei CONTOH SINTETIS."""
+    return 200, clean(twin.compare_as_built(twin.demo_as_built()))
+
+
+@route("POST", "api/twin/as-built")
+def _twin_asbuilt(_p, _q, _b, body):
+    """Banding as-built dari data survei pengguna.
+
+    Body: {"points":[{"element_id","design":[x,y,z],"as_built":[x,y,z],"point_label"}],
+           "tolerance":10,"warning_factor":0.5}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    pts = body.get("points")
+    if not isinstance(pts, list) or not pts:
+        raise ApiError(400, "Field 'points' wajib berupa daftar tidak kosong")
+    try:
+        points = [twin.SurveyPoint(
+            element_id=str(p["element_id"]),
+            design=tuple(float(c) for c in p["design"]),
+            as_built=tuple(float(c) for c in p["as_built"]),
+            point_label=str(p.get("point_label", ""))) for p in pts]
+        return 200, clean(twin.compare_as_built(
+            points, tolerance=float(body.get("tolerance", 10.0)),
+            warning_factor=float(body.get("warning_factor", 0.5))))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/twin/thresholds")
+def _twin_thresholds(_p, _q, _b, body):
+    """Evaluasi pembacaan terhadap ambang pengguna (tidak ada sensor terhubung).
+
+    Body: {"readings":{"settlement":[1.2,3.4]},"rules":[{"channel","unit",
+           "warning","alarm","direction"}]}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    readings = body.get("readings")
+    rules = body.get("rules")
+    if not isinstance(readings, dict) or not readings:
+        raise ApiError(400, "Field 'readings' wajib berupa objek tidak kosong")
+    if not isinstance(rules, list) or not rules:
+        raise ApiError(400, "Field 'rules' wajib berupa daftar tidak kosong")
+    try:
+        parsed = [twin.ThresholdRule(
+            channel=str(r["channel"]), unit=str(r["unit"]),
+            warning=float(r["warning"]), alarm=float(r["alarm"]),
+            direction=str(r.get("direction", "above"))) for r in rules]
+        series = {str(k): [float(v) for v in vals] for k, vals in readings.items()}
+        return 200, clean(twin.evaluate_readings(series, parsed))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+# ---- drone & point cloud (#21) ----
+@route("GET", "api/pointcloud/demo/quality")
+def _pc_demo(_p, _q, _b, _body):
+    """Kualitas data point cloud CONTOH SINTETIS (kepadatan & klasifikasi)."""
+    return 200, clean(pointcloud.cloud_quality(pointcloud.demo_cloud()))
+
+
+@route("POST", "api/pointcloud/quality")
+def _pc_quality(_p, _q, _b, body):
+    """Body: {"points":[[x,y,z],...],"classification":[2,...],"min_density":50}."""
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    pts = body.get("points")
+    if not isinstance(pts, list) or not pts:
+        raise ApiError(400, "Field 'points' wajib berupa daftar tidak kosong")
+    try:
+        cloud = pointcloud.CloudPoints(
+            tuple(tuple(float(c) for c in p) for p in pts),
+            tuple(int(c) for c in body.get("classification", [])))
+        return 200, clean(pointcloud.cloud_quality(
+            cloud, min_density=float(body.get("min_density", 50.0))))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/pointcloud/dtm")
+def _pc_dtm(_p, _q, _b, body):
+    """Grid DTM IDW + volume galian/timbunan terhadap elevasi rencana.
+
+    Body: {"points":[[x,y,z],...],"cell_size":4.0,"reference_z":101.0}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    pts = body.get("points")
+    if not isinstance(pts, list) or not pts:
+        raise ApiError(400, "Field 'points' wajib berupa daftar tidak kosong")
+    if "cell_size" not in body:
+        raise ApiError(400, "Field wajib belum ada: cell_size")
+    try:
+        ref = body.get("reference_z")
+        return 200, clean(pointcloud.dtm_grid(
+            [tuple(float(c) for c in p) for p in pts],
+            cell_size=float(body["cell_size"]),
+            power=float(body.get("power", 2.0)),
+            neighbours=int(body.get("neighbours", 4)),
+            reference_z=float(ref) if ref is not None else None))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/pointcloud/flight-plan")
+def _pc_flight(_p, _q, _b, body):
+    """Rencana terbang drone. Body: {"area_width_m","area_length_m","altitude_m",
+    "camera_hfov_deg","overlap_percent","sidelap_percent"}."""
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        return 200, clean(pointcloud.flight_plan(
+            area_width_m=float(body["area_width_m"]),
+            area_length_m=float(body["area_length_m"]),
+            altitude_m=float(body["altitude_m"]),
+            camera_hfov_deg=float(body["camera_hfov_deg"]),
+            overlap_percent=float(body.get("overlap_percent", 70.0)),
+            sidelap_percent=float(body.get("sidelap_percent", 60.0))))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+# ---- kopilot (#27) ----
+@route("GET", "api/copilot/demo")
+def _copilot_demo(_p, _q, _b, _body):
+    """Tinjauan contoh pada model demo: periksa model + tinjau hasil analisis."""
+    model = demo_projects.demo_two_story_rc_house()
+    from cengine.structural.solver import DirectStiffnessSolver
+    result = DirectStiffnessSolver(model).solve_static()
+    check = copilot.check_model(model)
+    review = copilot.review_analysis(result, drift_limit=0.005)
+    return 200, clean({
+        "check": check,
+        "review": review,
+        "suggestions": copilot.suggest_alternatives(
+            max_displacement=result.max_displacement, span=4.0),
+        "rule": "Kopilot hanya menyarankan; tidak pernah menyatakan struktur aman.",
+    })
+
+
+@route("POST", "api/copilot/review")
+def _copilot_review(_p, _q, _b, body):
+    """Tinjau model pengguna lalu analisis.
+
+    Body: {"model": {model sesuai /api/analysis/run}, "drift_limit":0.005}
+    """
+    if not body or not isinstance(body.get("model"), dict):
+        raise ApiError(400, "Field 'model' wajib berupa objek model struktur")
+    try:
+        model = model_from_dict(body["model"])
+    except Exception as e:  # noqa: BLE001 - masukan pengguna
+        raise ApiError(400, f"Model tidak sah: {e}")
+    from cengine.structural.solver import DirectStiffnessSolver
+    check = copilot.check_model(model)
+    result = DirectStiffnessSolver(model).solve_static()
+    limit = body.get("drift_limit")
+    review = copilot.review_analysis(
+        result, drift_limit=float(limit) if limit is not None else None)
+    return 200, clean({"check": check, "review": review,
+                       "rule": "Kopilot hanya menyarankan; tidak pernah menyatakan struktur aman."})
 
 
 # ---- manajemen proyek perusahaan (EPM) ----
