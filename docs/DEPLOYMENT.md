@@ -13,8 +13,8 @@ klaim keberhasilan.
 | GitHub | **Aktif** | Repo `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`, branch `arena/587ce106-civilconstruct-3d-enterprise` |
 | Supabase | **Aktif, terverifikasi** | Proyek `wvncqscywrhjznxbrxdj`, region `ap-northeast-1`, PostgreSQL 17.12, status `ACTIVE_HEALTHY` |
 | Vercel | **Aktif, deployment READY** | Proyek `civilconstruct-3d-enterprise`; production aktif `dpl_DekA3rEEMu7rv6PTrfwduYXQgmey` (commit `9a61bd2`), `READY` + `PROMOTED`, alias diberikan |
-| API di Vercel | **Terpasang, diuji lokal** | `api/index.py`, runtime Python, 18 rute, mesin `cengine` ikut dibundel |
-| API ↔ Supabase | **Belum diverifikasi end-to-end** | Callback PostgREST belum pernah dijalankan dari function Vercel (lihat §6) |
+| API di Vercel | **Aktif, terverifikasi di produksi** | `api/index.py`, runtime Python, 18 rute; benchmark 7/7 lulus di produksi, 17 penampang, 7 standar |
+| API ↔ Supabase | **Terbukti hidup** | `/api/health` melaporkan `storage.status: ok`; function Vercel benar-benar membaca tabel `projects` (lihat §13) |
 
 ---
 
@@ -112,11 +112,24 @@ Terverifikasi dengan query: 16 kolom pada 2 tabel, `relrowsecurity = true`,
 
 ## 6. Batasan yang harus dinyatakan terbuka
 
-1. **Callback PostgREST belum diuji end-to-end.** Sandbox pengembangan tidak
-   memiliki jalur HTTPS ke `*.supabase.co`; setiap percobaan gagal di lapisan
-   TLS sebelum mencapai PostgREST. Karena itu status `storage` pada
-   `/api/health` di deployment **belum dapat dipastikan**. Jika hasilnya
-   `key_rejected` atau `table_missing`, lihat §7.
+1. ~~Callback PostgREST belum diuji end-to-end.~~ **SELESAI — terbukti hidup.**
+   Sandbox pengembangan memang tidak punya jalur HTTPS ke `*.supabase.co`, tetapi
+   verifikasi dilakukan lewat `fetch_page` yang mengambil dari luar sandbox.
+   Hasil nyata dari produksi:
+
+   ```
+   GET /api/health
+   {"status":"ok","runtime":"vercel-serverless",
+    "engine":"cengine (direct stiffness)",
+    "storage":{"backend":"supabase-postgrest","status":"ok",
+               "table":"projects","probe_rows":0}}
+   ```
+
+   `status: "ok"` berarti function Vercel berhasil membaca tabel `projects`
+   lewat PostgREST. Bukan `key_rejected`, bukan `table_missing`.
+   Rute lain yang ikut diverifikasi di produksi: `/api/benchmark/` (7/7 lulus),
+   `/api/sections/library` (17 penampang), `/api/standards` (7 standar),
+   `/api/standards/active?codes=…`, dan `/api/projects`.
 2. **Repo tertaut, tetapi auto-deploy dimatikan.** Koreksi terhadap catatan
    sebelumnya: integrasi GitHub **sudah terpasang**. Proyek kini memiliki
    `link` yang sah ke `akvisomr-eng/CIVILCONSTRUCT-3D-ENTERPRISE`
@@ -146,7 +159,7 @@ Terverifikasi dengan query: 16 kolom pada 2 tabel, `relrowsecurity = true`,
 4. **Satu deployment percobaan berstatus ERROR** (`dpl_WBjBMDc6…`,
    `missing_lock_file`) sejak sebelum deploy Git berhasil. Itu deploy uji
    berbasis file, bukan deploy produksi. Produksi aktif adalah
-   `dpl_Ew3vuJZpNaGCz3ooveViE4YyACCc`.
+   `dpl_DekA3rEEMu7rv6PTrfwduYXQgmey` (commit `9a61bd2`).
    Riwayat: `dpl_AxCM9vsTKviWeKMvBgeHhY5ADQnF` (commit `8070431`) READY lebih
    dulu, digantikan `dpl_6PgL3EcAdYcXZaExKD7vww2Gb7dY` (commit `8eaca00`), digantikan
    `dpl_H5EZ38CcPQmdqYFQaU354PpZwziW` (commit `fee9704`), lalu digantikan
@@ -155,9 +168,9 @@ Terverifikasi dengan query: 16 kolom pada 2 tabel, `relrowsecurity = true`,
    (`deploymentExpiration.expirationDays: 30`).
 6. **Region tunggal `iad1`.** Latensi dari Indonesia tinggi; Supabase berada di
    `ap-northeast-1`. Function dapat dipindah dengan
-   `"regions": ["sin1"]` bila perlu.
-7. **Bundle frontend 1,15 MB** (325 kB gzip) karena three.js dimuat utuh.
-   Vercel memberi peringatan ukuran chunk; ini belum dioptimalkan.
+   `"regions": ["sin1"]` bila perlu. Catatan: pemindahan region adalah
+   keputusan produk (biaya dan letak pengguna), jadi belum dilakukan.
+7. ~~Bundle frontend 1,15 MB.~~ **SELESAI** — chunk awal kini 245 kB. Lihat §11.
 8. **`memory` pada `vercel.json` diabaikan** karena penagihan Active CPU —
    sudah dihapus agar tidak menyesatkan.
 
@@ -213,13 +226,17 @@ git status --short
 
 ## 9. Yang masih terbuka
 
-- Verifikasi `/api/health` di production (butuh akses jaringan ke domain Vercel).
+- ~~Verifikasi `/api/health` di production.~~ **SELESAI**, lihat §13.
 - Aktifkan *Deploy on push* di dasbor Vercel (Settings → Git). Repo sudah
   tertaut; hanya bendera `gitProviderOptions` yang masih mematikannya. Lihat
   §6 butir 2.
 - Ganti kebijakan RLS `anon` dengan kebijakan berbasis pengguna sebelum rilis
   nyata.
 - Optimasi ukuran bundle — **selesai**, lihat §11.
+- Pin versi Python — **selesai**, lihat §12.
+- Cache header pada fungsi API — **selesai**, lihat §13 (ditemukan lewat
+  verifikasi produksi).
+- Pemindahan region function ke `sin1` (keputusan produk, belum diambil).
 
 ## 10. Perbaikan register standar (selesai)
 
@@ -342,3 +359,73 @@ repo tetap dipertahankan untuk tooling lokal.
 
 Diverifikasi lewat log build `dpl_DekA3rEEMu7rv6PTrfwduYXQgmey`: peringatan
 hilang dan tertulis `Using Python 3.12 from api/.python-version`.
+
+## 13. Verifikasi produksi langsung (bukti, bukan asumsi)
+
+Sandbox pengembangan tidak punya jalur jaringan ke `*.vercel.app` maupun
+`*.supabase.co` (egress diblokir). Karena itu semua klaim "produksi berjalan"
+sebelumnya hanya bersandar pada status deployment Vercel, bukan pada respons
+aplikasi. Verifikasi nyata akhirnya dilakukan lewat alat pengambil halaman yang
+berjalan di luar sandbox.
+
+### Yang sungguh terbukti
+
+| Rute | Hasil nyata |
+|---|---|
+| `/api/health` | `status: ok`, `runtime: vercel-serverless`, `storage.status: ok`, `probe_rows: 0` |
+| `/api/benchmark/` | `all_passed: true`, 7/7 lulus, galat relatif hingga 2,6e-16 |
+| `/api/sections/library` | 17 penampang (W, HEA/HEB, UB/UC, C, L, RHS/SHS, CHS) |
+| `/api/standards` | 7 standar, edisi sudah benar (1726:2019, 1727:2020, 1729:2020, 2847:2019, 8460:2017) |
+| `/api/standards/active?codes=…` | menyaring sesuai kode yang diminta |
+| `/api/projects` | membaca tabel `projects` lewat PostgREST |
+
+Artinya: solver direct-stiffness, registri penampang, registri standar, dan
+lapisan penyimpanan Supabase **benar-benar berjalan di produksi** — bukan stub.
+
+Catatan penting: `/api/standards/active` tanpa parameter mengembalikan `[]`.
+Itu **bukan bug** — fungsinya menyaring `codes` yang diminta, dan tanpa kode
+tidak ada yang lolos. Perilaku ini sengaja: rute itu untuk mengambil standar
+tertentu, sedangkan daftar lengkap ada di `/api/standards`.
+
+### Bug yang ditemukan justru lewat verifikasi ini
+
+Setelah satu baris uji dihapus dari tabel `projects`, `/api/health` **masih**
+melaporkan `probe_rows: 1`. Dengan parameter pembeda (`?cb=991`) angkanya
+berubah menjadi `probe_rows: 0`.
+
+Penyebabnya: `Cache-Control: no-store` dideklarasikan di `vercel.json` pada
+aturan `headers` untuk `source: /api/(.*)`, tetapi aturan itu **tidak sampai ke
+fungsi Python** — respons dari serverless function di-cache di edge. Akibatnya
+data proyek pengguna bisa tampil basi (proyek yang baru dihapus masih muncul,
+proyek baru tidak muncul) selama jendela cache.
+
+Perbaikan: header dikirim oleh handler itu sendiri di `api/index.py`:
+
+```python
+self.send_header("Cache-Control", "no-store, max-age=0")
+```
+
+Tidak lagi bergantung pada konfigurasi platform. Diuji lokal dengan memeriksa
+header yang benar-benar terkirim (`_json` dipanggil dengan mock), dan akan
+diverifikasi ulang di produksi setelah deploy.
+
+### Pengaman cermin mesin
+
+Fungsi serverless membundel **salinan** `cengine` di `api/_lib/engine/cengine`
+lewat `includeFiles` di `vercel.json`. Salinan itu tidak diimpor oleh tes
+mana pun, sehingga bisa menyimpang diam-diam — perbaikan solver yang masuk ke
+sumber tidak akan sampai ke produksi, dan tak satu pun tes numerik akan gagal.
+
+`packages/engineering-core/tests/test_api_mirror.py` menutup celah itu:
+
+- membandingkan daftar berkas `.py` (bytecode `__pycache__` diabaikan),
+- memastikan setiap berkas identik secara byte (SHA-256),
+- melaporkan berkas mana yang berbeda agar perbaikannya jelas,
+- memastikan modul inti (`standards.py`, `structural/solver.py`, `sections.py`,
+  `terrain.py`) ada di kedua sisi.
+
+Tes ini juga diverifikasi **gagal** saat satu baris ditambahkan ke salinan,
+lalu hijau lagi setelah dipulihkan — jadi ia benar-benar menjaga, bukan selalu
+lulus.
+
+Total tes Python kini **30**.

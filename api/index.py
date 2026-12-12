@@ -354,6 +354,11 @@ class handler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
+        # Set here rather than in vercel.json: the platform-level header rule for
+        # /api/(.*) does not reach this Python function, so responses were being
+        # cached at the edge and served stale data (e.g. a health probe still
+        # reporting a row that had been deleted).
+        self.send_header("Cache-Control", "no-store, max-age=0")
         self._cors()
         self.end_headers()
         self.wfile.write(raw)
