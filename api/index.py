@@ -156,11 +156,21 @@ def use_supabase() -> bool:
 # ---- sistem ----
 @route("GET", "api/health")
 def _health(_p, _q, _b, _body):
+    # Penanda build: tanpa ini tidak ada cara memastikan deployment yang
+    # sedang LIVE benar-benar memuat kode terbaru — rute yang butuh header
+    # tidak dapat diperiksa dari luar, dan "build lulus" bukan bukti.
+    commit = (os.environ.get("VERCEL_GIT_COMMIT_SHA") or "").strip()
     return 200, {
         "status": "ok",
         "service": "civilconstruct-3d-enterprise",
         "runtime": "vercel-serverless",
         "engine": "cengine (direct stiffness)",
+        "build": {
+            "commit": commit[:7] if commit else None,
+            "routes": len(ROUTES),
+            "has_price_versions": any(
+                pat == "api/price/versions" for _, pat, _ in ROUTES),
+        },
         "storage": store.health(),
     }
 

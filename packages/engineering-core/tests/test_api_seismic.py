@@ -449,3 +449,20 @@ def test_static_routes_win_over_parameterised(port):
     assert status in (200, 503), (
         "rute summary tertangkap rute parametrik")
     assert "nomor versi" not in str(body.get("detail", ""))
+
+
+def test_health_reports_build_identity(port):
+    """Penanda build: jumlah rute harus cocok dengan yang terdaftar.
+
+    Tanpa ini, memastikan deployment produksi memuat kode terbaru hanya bisa
+    ditebak — dan rute yang butuh header tidak dapat diperiksa dari luar.
+    """
+    import index  # noqa: WPS433 — modul API yang sama dengan server uji
+
+    status, body = _get(port, "/api/health")
+    assert status == 200
+    assert body["status"] == "ok"
+    b = body["build"]
+    assert b["routes"] == len(index.ROUTES)
+    assert b["has_price_versions"] is True
+    assert "commit" in b
