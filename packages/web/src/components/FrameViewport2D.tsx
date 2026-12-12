@@ -146,7 +146,7 @@ export default function FrameViewport2D({
                     x, y,
                     label: f
                       ? `${m.id} · ${m.section_id} · N ${(f.axial_i / 1000).toFixed(2)} kN · M ${(Math.max(Math.abs(f.moment_z_i), Math.abs(f.moment_z_j)) / 1000).toFixed(2)} kN·m`
-                      : `${m.id} · ${m.section_id} · not analysed`,
+                      : `${m.id} · ${m.section_id} · belum dianalisis`,
                   });
                 }}
               />
@@ -290,15 +290,15 @@ export default function FrameViewport2D({
       )}
 
       <div style={{ position: "absolute", left: 12, bottom: 10, fontSize: 10.5, color: "#4a5b73", lineHeight: 1.5 }}>
-        <div>2D FRAME VIEWPORT · units m / N · to-scale drawing</div>
+        <div>VIEWPORT RANGKA 2D · satuan m / N · gambar berskala</div>
         {mode === "deformed" && (
           <div style={{ color: "#94a3b8" }}>
-            DEFORMED SHAPE exaggerated ×{exaggeration} of solved displacement{result ? "" : " — run analysis first"}
+            BENTUK TERDEFORMASI diperbesar ×{exaggeration} dari perpindahan hasil{result ? "" : " — jalankan analisis dulu"}
           </div>
         )}
         {(mode === "N" || mode === "V" || mode === "M") && (
           <div style={{ color: diagColor }}>
-            {mode === "N" ? "AXIAL FORCE" : mode === "V" ? "SHEAR" : "BENDING MOMENT"} diagram — reconstructed from solved end forces (kN, kN·m)
+            {mode === "N" ? "GAYA AKSIAL" : mode === "V" ? "GESER" : "MOMEN LENTUR"} — direkonstruksi dari gaya ujung hasil solver (kN, kN·m)
           </div>
         )}
       </div>

@@ -231,3 +231,69 @@ body {
 .grow { flex: 1; }
 .scroll-y { overflow-y: auto; }
 .pad { padding: 11px 12px; }
+
+/* =========================================================================
+   PUSAT CETAK — lembar dokumen A4
+   ========================================================================= */
+.print-wrap { position: absolute; inset: 0; display: flex; background: var(--bg-0); min-height: 0; }
+
+.print-side {
+  width: 226px; flex: 0 0 226px; border-right: 1px solid var(--line);
+  background: var(--bg-1); display: flex; flex-direction: column; min-height: 0;
+}
+.thumb-scroll { flex: 1; overflow-y: auto; min-height: 0; }
+.doc-item {
+  display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px;
+  cursor: pointer; border-left: 2px solid transparent;
+}
+.doc-item:hover { background: var(--bg-3); }
+.doc-item.on { background: #0f1f2b; border-left-color: var(--accent); }
+.doc-item input { margin-top: 2px; accent-color: var(--accent); }
+
+.print-preview-area {
+  flex: 1; overflow: auto; padding: 20px; background: #15181d; min-width: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.018) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.018) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+/* lembar A4: 210 x 297 mm pada layar (CSS px kira-kira 794 x 1123 @96dpi) */
+.sheet {
+  width: 210mm; min-height: 297mm; background: #fff; color: #111;
+  padding: 14mm 15mm; margin: 0 auto;
+  box-shadow: 0 8px 36px rgba(0,0,0,0.55);
+  font-family: "Segoe UI", Roboto, ui-sans-serif, sans-serif;
+  font-size: 9px; line-height: 1.45;
+}
+.sheet table { page-break-inside: auto; }
+.sheet tr { page-break-inside: avoid; }
+
+/* ---- aturan cetak ---- */
+@page { size: A4 portrait; margin: 12mm; }
+
+@media print {
+  html, body { overflow: visible !important; height: auto !important; background: #fff !important; }
+  .ribbon, .console, .panel, .print-side, .sheet-footer-note { display: none !important; }
+  .workspace, .shell, .center, .print-wrap { display: block !important; height: auto !important; overflow: visible !important; }
+  .print-preview-area { padding: 0 !important; background: #fff !important; overflow: visible !important; }
+  .sheet {
+    width: auto !important; min-height: 0 !important; box-shadow: none !important;
+    padding: 0 !important; margin: 0 !important; transform: none !important;
+    font-size: 8.6px;
+  }
+  .sheet table { font-size: 8px; }
+  * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}
+
+/* ---------- bilah alat viewport & status bar ---------- */
+.viewport-toolbar {
+  display: flex; align-items: center; gap: 8px; padding: 6px 10px;
+  border-bottom: 1px solid var(--line); background: var(--bg-1);
+  flex: 0 0 auto; flex-wrap: wrap;
+}
+.statusbar {
+  flex: 0 0 auto; border-top: 1px solid var(--line); background: var(--bg-1);
+  padding: 3px 12px; display: flex; gap: 18px; font-size: 10px;
+  color: var(--txt-3); font-family: var(--mono); white-space: nowrap; overflow-x: auto;
+}

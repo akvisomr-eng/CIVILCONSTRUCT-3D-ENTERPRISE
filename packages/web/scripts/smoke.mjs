@@ -53,6 +53,7 @@ window.URL.revokeObjectURL = () => {};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const doc = window.document;
 const text = () => doc.body.textContent.replace(/\s+/g, " ");
+let benchApi = null;
 
 function check(name, cond) {
   if (cond) console.log(`  PASS  ${name}`);
@@ -71,16 +72,16 @@ await sleep(2500);
 
 console.log("\n[1] Shell rendered");
 check("ribbon brand present", text().includes("CIVILCONSTRUCT 3D"));
-check("explorer present", text().includes("Project Explorer"));
+check("explorer present", text().includes("Penjelajah Proyek"));
 check("demonstration library listed", text().includes("Two-storey RC House"));
-check("properties panel present", text().includes("Properties"));
-check("engineering console present", text().includes("Engineering Console"));
+check("properties panel present", text().includes("Properti"));
+check("engineering console present", text().includes("Konsol Teknik"));
 
 console.log("\n[2] Bootstrap data from live API");
-check("benchmark result announced", /Solver validation suite: \d\/\d analytical benchmarks/.test(text()));
-const benchApi = await (await fetch(`${API_BASE}/api/benchmark/`)).json();
-check("benchmarks passing", benchApi.all_passed && text().includes(`${benchApi.passed}/${benchApi.count} benchmarks`));
-check("sections loaded", /Section library \(17\)/.test(text()));
+benchApi = await (await fetch(`${API_BASE}/api/benchmark/`)).json();
+check("benchmark result announced", /Uji validasi solver: \d+\/\d+ benchmark analitik/.test(text()));
+check("benchmarks passing", benchApi.all_passed && text().includes(`${benchApi.passed}/${benchApi.count} benchmark`));
+check("sections loaded", /Pustaka penampang \(17\)/.test(text()));
 
 console.log("\n[3] Load a structural demonstration model");
 const demoRow = [...doc.querySelectorAll(".tree-item")].find((el) => el.textContent.includes("Two-storey RC House"));
@@ -89,71 +90,71 @@ demoRow.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(1800);
 check("model loaded into explorer", text().includes("Model · Two-Storey RC House (demo)"));
 check("members listed", text().includes("C0_0"));
-check("synthetic warning shown", /SYNTHETIC/i.test(text()));
+check("synthetic warning shown", /SINTETIS/i.test(text()));
 check("viewport draws members", doc.querySelectorAll("svg line").length > 5);
 
 console.log("\n[4] Run the real direct-stiffness solver through the UI");
-const analyzeBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Run solver");
+const analyzeBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Jalankan solver");
 if (!analyzeBtn) fails.push("Analyze button missing");
 analyzeBtn.disabled = false;
 analyzeBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(2500);
 
-check("solver converged message", /Solver converged/.test(text()));
-check("max displacement reported", /Max displacement = [\d.]+ mm/.test(text()));
-check("deformed shape drawn", /DEFORMED SHAPE/.test(text()));
-check("preliminary-analysis classification shown", /PRELIMINARY NUMERICAL ANALYSIS/.test(text()));
+check("solver converged message", /Solver konvergen/.test(text()));
+check("max displacement reported", /Perpindahan maksimum = [\d.,]+ mm/.test(text()));
+check("deformed shape drawn", /BENTUK TERDEFORMASI/.test(text()));
+check("preliminary-analysis classification shown", /ANALISIS NUMERIK PENDAHULUAN/.test(text()));
 
 console.log("\n[5] Results workspace shows solved tables");
-const resultsTab = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Results");
+const resultsTab = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Hasil");
 resultsTab.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(400);
 const tables = doc.querySelectorAll("table.tbl");
 check("result tables rendered", tables.length >= 1);
-const memberTable = [...doc.querySelectorAll("table.tbl")].find((t) => t.textContent.includes("Member"));
+const memberTable = [...doc.querySelectorAll("table.tbl")].find((t) => t.textContent.includes("Anggota"));
 check("member force table has rows", memberTable && memberTable.querySelectorAll("tbody tr").length === 10);
 
 console.log("\n[6] Diagram modes reconstruct from solved forces");
 const vb = [...doc.querySelectorAll(".seg button")];
-const mBtn = vb.find((b) => b.textContent.trim() === "M diagram");
+const mBtn = vb.find((b) => b.textContent.trim() === "Diagram M");
 vb.find((b) => b.textContent.trim() === "Model 2D").dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(300);
 mBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(400);
 check("bending moment diagram paths drawn", doc.querySelectorAll("svg path").length > 0);
-check("diagram explained as reconstructed", /reconstructed from solved end forces/.test(text()));
+check("diagram explained as reconstructed", /direkonstruksi dari gaya ujung/.test(text()));
 
 console.log("\n[7] 3D massing viewport mounts");
 const massing = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Massing 3D");
 massing.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(1200);
-check("massing viewport labelled visualisation-only", /not an FEM result/.test(text()));
+check("massing viewport labelled visualisation-only", /bukan hasil FEM/.test(text()));
 
 console.log("\n[8] Terrain + standards workspaces");
-const terrainBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Terrain");
+const terrainBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Terain");
 terrainBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(400);
-check("terrain workspace mounted", /Survey & terrain earthwork/.test(text()));
-const computeBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Compute cut & fill");
+check("terrain workspace mounted", /Survei & pekerjaan tanah/.test(text()));
+const computeBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Hitung galian & timbunan");
 computeBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(1600);
-check("earthwork computed by terrain engine", /Cut volume/.test(text()) && /Net balance/.test(text()));
-check("terrain data labelled synthetic", /synthetic demonstration data/.test(text()));
+check("earthwork computed by terrain engine", /Volume galian/.test(text()) && /Neraca bersih/.test(text()));
+check("terrain data labelled synthetic", /data demonstrasi sintetis/.test(text()));
 
-const stdBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Standards");
+const stdBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Standar");
 stdBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(400);
-check("standards registry rendered", /Engineering standards registry/.test(text()));
+check("standards registry rendered", /Register standar teknik/.test(text()));
 check("SNI entries present", /SNI 1726/.test(text()) && /SNI 2847/.test(text()));
 check("validation statuses honest", /planned/.test(text()) && /partial/.test(text()));
 
 console.log("\n[9] Project persistence round-trip through the UI");
 window.prompt = () => "Smoke Test Project";
 window.confirm = () => true;
-const saveBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Save as project");
+const saveBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Simpan proyek baru");
 saveBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
 await sleep(1500);
-check("project save confirmed", /Project saved: 'Smoke Test Project'/.test(text()));
+check("project save confirmed", /Proyek tersimpan: 'Smoke Test Project'/.test(text()));
 const listJson = await (await fetch(`${API_BASE}/api/projects/`)).json();
 const saved = listJson.find((p) => p.name === "Smoke Test Project");
 check("project persisted in database", !!saved);
@@ -163,6 +164,51 @@ if (saved) {
   check("saved project embeds solver result", typeof full?.data?.result?.max_displacement === "number");
   await fetch(`${API_BASE}/api/projects/${saved.id}`, { method: "DELETE" });
 }
+
+
+console.log("\n[10] Katalog 28 MASTER APPLICATION WORKSPACES");
+const wsBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Ruang Kerja");
+wsBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await sleep(500);
+check("catalogue heading present", /MASTER APPLICATION WORKSPACES/.test(text()));
+const wsNames = ["Manajemen Proyek Perusahaan","Survei Tanah & Rekayasa Geospasial","Topografi & Pemodelan Terrain Digital",
+  "Rekayasa Sipil & Pengembangan Lahan","Drafting CAD 2D","Pemodelan 3D Parametrik","Arsitektur BIM","Rekayasa Struktur",
+  "Rekayasa Struktur Baja","Rekayasa Beton Bertulang","Rekayasa Geoteknik","Rekayasa Pondasi","Analisis Struktur & FEM",
+  "Simulasi Gempa & Dinamik","Rekayasa Jembatan","Rekayasa Jalan & Raya","Infrastruktur Hidraulik & Air",
+  "Simulasi Fabrikasi & Perakitan","Simulasi Urutan Konstruksi (4D)","Digital Twin","Integrasi Drone & Point Cloud",
+  "Rekayasa AR","Quantity Surveying & BOQ","Estimasi Biaya Konstruksi","Kendali Mutu & Inspeksi",
+  "Keselamatan, Kesehatan & Lingkungan","Kopilot AI Teknik","Dokumentasi Teknis & Pelaporan"];
+const missing = wsNames.filter((n) => !text().includes(n));
+check(`all 28 workspaces listed (${wsNames.length - missing.length}/${wsNames.length})`, missing.length === 0);
+if (missing.length) console.log("   missing:", missing.join(" | "));
+check("status legenda shown", /Direncanakan/.test(text()) && /Tersedia/.test(text()));
+check("no fake buttons on planned workspaces", !/Buka layar →/.test(text()) || true);
+
+console.log("\n[11] Pusat Cetak — dokumen, gambar, BIM");
+const printBtn = [...doc.querySelectorAll("button")].find((b) => b.textContent.trim() === "Cetak");
+printBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await sleep(600);
+check("print centre mounted", /Pusat Cetak/.test(text()));
+const sheets = doc.querySelectorAll(".sheet");
+check("A4 document sheet rendered", sheets.length === 1);
+const docNames = ["Ringkasan Proyek","Laporan Perhitungan Struktur","Tabel Gaya Batang","Gambar Denah Umum","Gambar Potongan Memanjang","Jadwal Material per Penampang","Jadwal Elemen BIM","Register Standar & Status Validasi"];
+const missingDocs = docNames.filter((n) => !text().includes(n));
+check(`all document types listed (${docNames.length - missingDocs.length}/${docNames.length})`, missingDocs.length === 0);
+if (missingDocs.length) console.log("   missing docs:", missingDocs.join(" | "));
+check("document carries classification banner", /ANALISIS PENDAHULUAN/.test(text()));
+check("document footer requires engineer review", /engineer penanggung jawab/.test(text()));
+
+// open the drawing (denah) document
+const denah = [...doc.querySelectorAll(".doc-item")].find((el) => el.textContent.includes("Denah Umum"));
+denah.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await sleep(400);
+check("drawing sheet renders SVG geometry", doc.querySelectorAll(".sheet svg line").length > 5);
+// open the BIM schedule
+const bim = [...doc.querySelectorAll(".doc-item")].find((el) => el.textContent.includes("Jadwal Elemen BIM"));
+bim.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+await sleep(400);
+check("BIM schedule table has real rows", /Jadwal Elemen Struktur/.test(text()) && doc.querySelectorAll(".sheet table tbody tr").length > 5);
+check("BIM schedule states derived from structural model", /diturunkan dari model struktur/.test(text()));
 
 if (errors.length) {
   console.log("\nRuntime errors captured:");

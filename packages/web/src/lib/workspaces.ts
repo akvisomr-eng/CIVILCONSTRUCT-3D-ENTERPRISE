@@ -1,0 +1,429 @@
+/**
+ * Katalog 28 MASTER APPLICATION WORKSPACES.
+ *
+ * Setiap workspace menyatakan status SEBENARNYA: tersedia, sebagian,
+ * khusus visualisasi, atau direncanakan. Tidak ada tombol palsu: aksi hanya
+ * ditampilkan bila memang ada fungsi nyata di baliknya.
+ */
+
+export type CenterView =
+  | "proyek"
+  | "model2d"
+  | "massing"
+  | "results"
+  | "terrain"
+  | "standards"
+  | "cetak";
+
+export type WorkspaceStatus = "tersedia" | "sebagian" | "visualisasi" | "direncanakan";
+
+export interface Workspace {
+  no: number;
+  id: string;
+  /** Nama Indonesia */
+  name: string;
+  /** Nama asli pada spesifikasi produk */
+  nameEn: string;
+  group: string;
+  status: WorkspaceStatus;
+  summary: string;
+  /** Kapabilitas yang benar-benar berjalan hari ini */
+  done: string[];
+  /** Yang belum ada — dinyatakan terbuka */
+  gaps: string[];
+  /** Layar nyata yang dapat dibuka */
+  view?: CenterView;
+  /** Data demonstrasi sintetis yang dapat dimuat */
+  demoId?: string;
+}
+
+export const STATUS_LABEL: Record<WorkspaceStatus, string> = {
+  tersedia: "Tersedia",
+  sebagian: "Sebagian",
+  visualisasi: "Visualisasi",
+  direncanakan: "Direncanakan",
+};
+
+export const STATUS_ORDER: WorkspaceStatus[] = ["tersedia", "sebagian", "visualisasi", "direncanakan"];
+
+export const WORKSPACES: Workspace[] = [
+  {
+    no: 1,
+    id: "epm",
+    name: "Manajemen Proyek Perusahaan",
+    nameEn: "Enterprise Project Management",
+    group: "Manajemen & Data",
+    status: "sebagian",
+    summary:
+      "Penyimpanan proyek permanen: buat, buka, simpan, versi baru, hapus. Data proyek memuat model struktur dan hasil analisis.",
+    done: [
+      "Simpan/buka/versi/hapus proyek ke basis data",
+      "Riwayat versi (version + parent_id)",
+      "Model struktur dan hasil solver ikut tersimpan",
+    ],
+    gaps: ["Pengguna, peran & izin (RBAC) belum ada", "Organisasi/tenant dan audit log belum ada"],
+    view: "proyek",
+  },
+  {
+    no: 2,
+    id: "survey",
+    name: "Survei Tanah & Rekayasa Geospasial",
+    nameEn: "Land Surveying and Geospatial Engineering",
+    group: "Survei & Lahan",
+    status: "sebagian",
+    summary:
+      "Permukaan tanah berbasis grid dengan koordinat lokal, statistik elevasi, dan perhitungan galian/timbunan nyata.",
+    done: ["Grid permukaan tanah + statistik elevasi", "Perhitungan volume galian/timbunan", "Kontur via API terain"],
+    gaps: [
+      "Impor GNSS/total station (CSV/NMEA) belum ada",
+      "Transformasi sistem koordinat geografis belum ada",
+      "Poligon batas & perhitungan luas bidang belum ada",
+    ],
+    view: "terrain",
+  },
+  {
+    no: 3,
+    id: "topography",
+    name: "Topografi & Pemodelan Terrain Digital",
+    nameEn: "Topography and Digital Terrain Modeling",
+    group: "Survei & Lahan",
+    status: "sebagian",
+    summary: "Digital Terrain Model berbasis grid, perataan galian/timbunan, dan endpoint kontur (level tertentu).",
+    done: ["DTM grid (nx × ny)", "Galian/timbunan metode rata-rata", "Kontur per level elevasi (API)"],
+    gaps: ["Tampilan kontur & profil memanjang di UI", "DSM/TIN dan impor point cloud (LAS/LAZ) belum ada"],
+    view: "terrain",
+  },
+  {
+    no: 4,
+    id: "site",
+    name: "Rekayasa Sipil & Pengembangan Lahan",
+    nameEn: "Civil Engineering and Site Development",
+    group: "Survei & Lahan",
+    status: "sebagian",
+    summary: "Perencanaan elevasi tapak dan neraca tanah (cut & fill) memakai mesin terain yang sama.",
+    done: ["Permukaan rencana vs eksisting", "Neraca galian/timbunan"],
+    gaps: ["Jaringan drainase, jalan masuk, dan pekerjaan tanah bertahap belum ada"],
+    view: "terrain",
+    demoId: "road_earthwork",
+  },
+  {
+    no: 5,
+    id: "cad2d",
+    name: "Drafting CAD 2D",
+    nameEn: "CAD 2D Drafting",
+    group: "CAD & BIM",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Viewport 2D saat ini adalah penampil model struktur, bukan alat gambar.",
+    done: ["Penampil 2D to-scale (bukan drafting)"],
+    gaps: ["Line/polyline/arc/offset/trim/fillet", "Layer, dimensi interaktif, hatch", "Snap & input koordinat", "Undo/redo"],
+  },
+  {
+    no: 6,
+    id: "parametric3d",
+    name: "Pemodelan 3D Parametrik",
+    nameEn: "Parametric 3D Modeling",
+    group: "CAD & BIM",
+    status: "sebagian",
+    summary:
+      "Padatan 3D dibangkitkan otomatis dari parameter model (dimensi penampang, koordinat nodal, elevasi lantai).",
+    done: ["Padatan kolom/balok dari penampang sebenarnya", "Elevasi lantai & pelat", "Kamera orbit 3D"],
+    gaps: ["Pengeditan parametrik interaktif", "Ekstrusi/revolusi/loft/boolean", "Kernel CAD (OpenCascade) belum terhubung"],
+    view: "massing",
+    demoId: "space_frame_3d",
+  },
+  {
+    no: 7,
+    id: "bim",
+    name: "Arsitektur BIM",
+    nameEn: "BIM Architecture",
+    group: "CAD & BIM",
+    status: "visualisasi",
+    summary:
+      "Objek BIM belum dimodelkan sebagai entitas ber-atribut. Yang ada: tampilan massing dari geometri struktur — murni visualisasi.",
+    done: ["Massing 3D dari model struktur", "Label elevasi lantai"],
+    gaps: ["Objek pintu/jendela/dinding/atap/stairs", "Level-grid-atribut BIM & IFC", "Denah/potongan otomatis", "Clash detection"],
+    view: "massing",
+  },
+  {
+    no: 8,
+    id: "structural",
+    name: "Rekayasa Struktur",
+    nameEn: "Structural Engineering",
+    group: "Struktur",
+    status: "tersedia",
+    summary:
+      "Pemodelan rangka 2D/3D, material, penampang, tumpuan, dan beban. Analisis langsung dengan metode kekakuan.",
+    done: [
+      "Rangka & truss 2D dan 3D",
+      "Material beton/baja dengan E, ν, ρ, fy",
+      "Beban UDL & nodal, berat sendiri opsional",
+      "Reaksi, gaya batang, perpindahan",
+    ],
+    gaps: ["Pelepasan ujung (release) & sendi internal", "Pelat/shell", "Pemeriksaan desain kode"],
+    view: "model2d",
+    demoId: "three_story_commercial",
+  },
+  {
+    no: 9,
+    id: "steel",
+    name: "Rekayasa Struktur Baja",
+    nameEn: "Steel Structure Engineering",
+    group: "Struktur",
+    status: "sebagian",
+    summary:
+      "Pustaka 17 profil baja dihitung dari dimensi nominal (A, I, J, S, r, berat). Pemeriksaan desain belum ada.",
+    done: ["17 profil + penampang kustom", "Sifat penampang dari geometri (paralel-axis)", "Dipasok ke solver"],
+    gaps: [
+      "Pemeriksaan tarik/tekan/lentur/geser SNI 1729",
+      "Tekuk lokal & lateral-torsional",
+      "Pustaka sambungan, baut, las",
+      "Daftar potong & gambar fabrikasi",
+    ],
+    demoId: "steel_warehouse",
+  },
+  {
+    no: 10,
+    id: "rc",
+    name: "Rekayasa Beton Bertulang",
+    nameEn: "Reinforced Concrete Engineering",
+    group: "Struktur",
+    status: "direncanakan",
+    summary: "Belum ada modul desain beton. Material beton C25/C30/C35 tersedia untuk analisis, tanpa desain tulangan.",
+    done: ["Material beton untuk analisis elastis", "Penampang persegi"],
+    gaps: ["Lentur/geser/punching SNI 2847", "Penulangan & bar bending schedule", "Panjang penyaluran & sambungan"],
+    demoId: "two_story_rc_house",
+  },
+  {
+    no: 11,
+    id: "geotech",
+    name: "Rekayasa Geoteknik",
+    nameEn: "Geotechnical Engineering",
+    group: "Struktur",
+    status: "sebagian",
+    summary: "Tekanan tanah aktif Rankine (rumus nyata) untuk dinding penahan; penyelidikan tanah belum ada.",
+    done: ["Ka Rankine & resultan Pa per meter", "Kasus muka tanah miring"],
+    gaps: ["Log bor, SPT, CPT", "Daya dukung & penurunan", "Stabilitas lereng", "Potongan 3D lapisan tanah"],
+    demoId: "retaining_wall",
+  },
+  {
+    no: 12,
+    id: "foundation",
+    name: "Rekayasa Pondasi",
+    nameEn: "Foundation Engineering",
+    group: "Struktur",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Tidak ada perhitungan pondasi yang ditampilkan sebagai hasil.",
+    done: ["Representasi tumpuan jepit/sendi pada model"],
+    gaps: ["Pondasi telapak/rakit/tiang", "Kapasitas & penurunan", "Geser & punching", "Distribusi beban ke tanah"],
+  },
+  {
+    no: 13,
+    id: "fem",
+    name: "Analisis Struktur & FEM",
+    nameEn: "Structural Analysis and FEM",
+    group: "Struktur",
+    status: "tersedia",
+    summary:
+      "Metode kekakuan langsung 2D/3D tervalidasi 7/7 benchmark analitik, termasuk analisis modal massa konsisten.",
+    done: [
+      "Statik linear (2D/3D)",
+      "Analisis modal (frekuensi & bentuk mode)",
+      "Beban ekuivalen konsisten terdistribusi",
+      "Tabel gaya batang, perpindahan, reaksi",
+      "Diagram N/V/M & bentuk terdeformasi",
+    ],
+    gaps: ["Response spectrum & time-history", "P-Delta, tekuk, nonlinier", "Mesh pelat/shell"],
+    view: "results",
+    demoId: "space_frame_3d",
+  },
+  {
+    no: 14,
+    id: "dynamic",
+    name: "Simulasi Gempa & Dinamik",
+    nameEn: "Earthquake and Dynamic Simulation",
+    group: "Struktur",
+    status: "sebagian",
+    summary: "Hanya analisis modal (eigen) yang tersedia. Belum ada respons spektrum maupun riwayat waktu.",
+    done: ["Frekuensi alami & bentuk mode"],
+    gaps: ["Spektrum respons SNI 1726/1727", "Analisis riwayat waktu", "Animasi mode & drift antar lantai", "Akselerasi lantai"],
+    view: "results",
+  },
+  {
+    no: 15,
+    id: "bridge",
+    name: "Rekayasa Jembatan",
+    nameEn: "Bridge Engineering",
+    group: "Infrastruktur",
+    status: "sebagian",
+    summary: "Model jembatan 4 bentang menerus sebagai rangka 2D yang dapat dianalisis; bukan modul jembatan khusus.",
+    done: ["Model dek menerus 4 × 20 m", "Beban UDL lalu lintas (ilustratif)", "Analisis kekakuan penuh"],
+    gaps: ["Gelagar/pier/abutment sebagai objek", "Beban garis & muatan kendaraan terpisah", "Bearing & sambungan ekspansi"],
+    view: "model2d",
+    demoId: "multi_span_bridge",
+  },
+  {
+    no: 16,
+    id: "road",
+    name: "Rekayasa Jalan & Raya",
+    nameEn: "Road and Highway Engineering",
+    group: "Infrastruktur",
+    status: "sebagian",
+    summary: "Hanya pekerjaan tanah koridor (galian/timbunan). Alinyemen dan lapis perkerasan belum ada.",
+    done: ["Cut & fill koridor dari grid terain"],
+    gaps: ["Alinyemen horizontal/vertikal", "Superelevasi & penampang melintang", "Lapis perkerasan & drainase", "Kuantitas jalan"],
+    view: "terrain",
+    demoId: "road_earthwork",
+  },
+  {
+    no: 17,
+    id: "hydraulic",
+    name: "Infrastruktur Hidraulik & Air",
+    nameEn: "Hydraulic and Water Infrastructure",
+    group: "Infrastruktur",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Tidak ada perhitungan hidraulik yang ditampilkan.",
+    done: [],
+    gaps: ["Aliran saluran & gorong-gorong", "Jaringan drainase", "Kolam retensi", "Visualisasi aliran"],
+  },
+  {
+    no: 18,
+    id: "fabrication",
+    name: "Simulasi Fabrikasi & Perakitan",
+    nameEn: "Fabrication and Assembly Simulation",
+    group: "Produksi & Konstruksi",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Jadwal potong/baut/las belum ada.",
+    done: [],
+    gaps: ["Daftar potong & pelat", "Jadwal baut & las", "Urutan perakitan & exploded view", "Toleransi fabrikasi"],
+  },
+  {
+    no: 19,
+    id: "construction4d",
+    name: "Simulasi Urutan Konstruksi (4D)",
+    nameEn: "Construction Sequence Simulation",
+    group: "Produksi & Konstruksi",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Tidak ada simulasi 4D maupun jadwal yang dihasilkan.",
+    done: [],
+    gaps: ["Tahapan pekerjaan & dependensi", "Resource & peralatan", "Kurva-S dan progres", "Animasi 4D"],
+  },
+  {
+    no: 20,
+    id: "digitaltwin",
+    name: "Digital Twin",
+    nameEn: "Digital Twin",
+    group: "Digital",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Tidak ada sensor atau data live yang terhubung.",
+    done: [],
+    gaps: ["Integrasi sensor/JSON", "Ambang batas & alarm", "Riwayat pemantauan", "Perbandingan as-built vs desain"],
+  },
+  {
+    no: 21,
+    id: "drone",
+    name: "Integrasi Drone & Point Cloud",
+    nameEn: "Drone and Point Cloud Integration",
+    group: "Digital",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Impor LAS/LAZ/XYZ belum ada.",
+    done: ["Terain grid dapat mewakili hasil sampling (manual)"],
+    gaps: ["Impor point cloud", "Rekonstruksi mesh", "Orthofoto", "Indikator kualitas data"],
+  },
+  {
+    no: 22,
+    id: "ar",
+    name: "Rekayasa AR",
+    nameEn: "AR Engineering",
+    group: "Digital",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Tidak ada aplikasi AR maupun penyesuaian koordinat lapangan.",
+    done: [],
+    gaps: ["Penempatan model & kalibrasi skala", "Overlay di lapangan", "Verifikasi konstruksi"],
+  },
+  {
+    no: 23,
+    id: "qs",
+    name: "Quantity Surveying & BOQ",
+    nameEn: "Quantity Surveying and BOQ",
+    group: "Biaya & Mutu",
+    status: "sebagian",
+    summary:
+      "Jadwal elemen (volume & berat) dihitung dari geometri nyata dan dapat dicetak. Harga satuan dan BOQ belum ada.",
+    done: ["Volume & berat per anggota dari A × L × ρ", "Rekap per penampang (jadwal material)"],
+    gaps: ["Harga satuan & AHSP", "BOQ & WBS", "Bekisting, besi tulangan, arsitektur", "Faktor susut/waste"],
+    view: "cetak",
+  },
+  {
+    no: 24,
+    id: "cost",
+    name: "Estimasi Biaya Konstruksi",
+    nameEn: "Construction Cost Estimation",
+    group: "Biaya & Mutu",
+    status: "direncanakan",
+    summary:
+      "Sengaja belum ada. Harga pasar tidak boleh dikarang; harga harus berasal dari basis data harga resmi pengguna.",
+    done: [],
+    gaps: ["Basis data harga (tanggal & sumber)", "Faktor lokasi", "Analisa harga satuan", "Anggaran & variansi"],
+  },
+  {
+    no: 25,
+    id: "qc",
+    name: "Kendali Mutu & Inspeksi",
+    nameEn: "Quality Control and Inspection",
+    group: "Biaya & Mutu",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Tidak ada formulir inspeksi atau status penerimaan.",
+    done: [],
+    gaps: ["Checklist inspeksi", "Catatan & foto", "Status penerimaan", "Persetujuan"],
+  },
+  {
+    no: 26,
+    id: "hse",
+    name: "Keselamatan, Kesehatan & Lingkungan",
+    nameEn: "Health, Safety and Environment",
+    group: "Biaya & Mutu",
+    status: "direncanakan",
+    summary: "Belum diimplementasikan. Tidak ada penilaian risiko K3.",
+    done: [],
+    gaps: ["Identifikasi bahaya & risiko", "JSA/izin kerja", "Statistik insiden", "Kepatuhan lingkungan"],
+  },
+  {
+    no: 27,
+    id: "copilot",
+    name: "Kopilot AI Teknik",
+    nameEn: "Engineering AI Copilot",
+    group: "Kecerdasan & Dokumen",
+    status: "direncanakan",
+    summary:
+      "Belum diimplementasikan. Sesuai aturan produk, AI hanya boleh menyarankan — tidak pernah menyatakan aman.",
+    done: [],
+    gaps: ["Deteksi tumpuan hilang/mekanisme", "Penjelasan perilaku struktur", "Optimasi alternatif", "Asumsi wajib dilabeli"],
+  },
+  {
+    no: 28,
+    id: "docs",
+    name: "Dokumentasi Teknis & Pelaporan",
+    nameEn: "Technical Documentation and Reporting",
+    group: "Kecerdasan & Dokumen",
+    status: "tersedia",
+    summary:
+      "Pusat cetak menghasilkan dokumen nyata dari data nyata: laporan perhitungan, tabel hasil, gambar denah berdimensi, dan jadwal BIM.",
+    done: [
+      "Laporan perhitungan + jejak asumsi",
+      "Tabel gaya batang/perpindahan/reaksi",
+      "Gambar denah umum berdimensi (SVG)",
+      "Jadwal elemen BIM (volume & berat)",
+      "Ekspor CSV & cetak A4",
+    ],
+    gaps: ["Gambar detail & penulangan", "Ekspor DXF/IFC/PDF server-side", "Tanda tangan & alur persetujuan"],
+    view: "cetak",
+  },
+];
+
+export const WORKSPACE_GROUPS: string[] = Array.from(new Set(WORKSPACES.map((w) => w.group)));
+
+export function workspaceStats() {
+  const s = { tersedia: 0, sebagian: 0, visualisasi: 0, direncanakan: 0 } as Record<WorkspaceStatus, number>;
+  WORKSPACES.forEach((w) => { s[w.status] += 1; });
+  return s;
+}

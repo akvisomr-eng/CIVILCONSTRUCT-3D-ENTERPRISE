@@ -157,8 +157,8 @@ export default function MassingViewport3D({ model, selected, onSelect, showSlabs
       </Canvas>
 
       <div style={{ position: "absolute", left: 12, bottom: 10, fontSize: 10.5, color: "#4a5b73", lineHeight: 1.5 }}>
-        <div>3D MASSING VIEWPORT · BIM-style solids generated from model dimensions</div>
-        <div style={{ color: "#6b7f96" }}>Geometry/visualisation only — not an FEM result. Orbit = drag · zoom = wheel</div>
+        <div>VIEWPORT MASSING 3D · padatan gaya BIM dibangkitkan dari dimensi model</div>
+        <div style={{ color: "#6b7f96" }}>Hanya geometri/visualisasi — bukan hasil FEM. Orbit = geser · zoom = roda</div>
       </div>
     </div>
   );

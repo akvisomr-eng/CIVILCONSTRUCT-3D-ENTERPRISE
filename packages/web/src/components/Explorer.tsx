@@ -1,7 +1,6 @@
 /**
- * Left project explorer: the persisted project model as a tree, with the
- * structural/terrain data the solver actually consumes. Selecting a node drives
- * the properties panel and the viewport highlight.
+ * Penjelajah proyek (kiri): model terstruktur yang benar-benar dipakai solver.
+ * Pemilihan simpul menggerakkan panel properti dan sorotan viewport.
  */
 import type { DemoMeta, ProjectSummary, StructuralModel } from "../lib/api";
 
@@ -26,19 +25,18 @@ interface Props {
 export default function Explorer(p: Props) {
   const m = p.model;
   const levels = m ? Array.from(new Set(m.nodes.map((n) => Math.round(n.y * 100) / 100))).sort((a, b) => a - b) : [];
-  const restraintCount = m ? m.nodes.filter((n) => n.restraint.some(Boolean)).length : 0;
   const supports = m ? m.nodes.filter((n) => n.restraint.some(Boolean)) : [];
 
   return (
     <>
       <div className="panel-head">
-        <span>Project Explorer</span>
-        <button className="btn sm" onClick={p.onNewProject}>+ New</button>
+        <span>Penjelajah Proyek</span>
+        <button className="btn sm" onClick={p.onNewProject}>+ Baru</button>
       </div>
       <div className="panel-scroll">
-        {/* ---- project tree ---- */}
-        <div className="section-label">Saved projects</div>
-        {p.projects.length === 0 && <div className="empty" style={{ padding: "12px 14px" }}>No saved projects yet.</div>}
+        {/* ---- proyek tersimpan ---- */}
+        <div className="section-label">Proyek tersimpan</div>
+        {p.projects.length === 0 && <div className="empty" style={{ padding: "12px 14px" }}>Belum ada proyek tersimpan.</div>}
         {p.projects.map((pr) => (
           <div
             key={pr.id}
@@ -53,18 +51,18 @@ export default function Explorer(p: Props) {
               className="btn sm ghost"
               style={{ padding: "0 4px", lineHeight: 1 }}
               onClick={(e) => { e.stopPropagation(); p.onDeleteProject(pr.id); }}
-              title="Delete project"
+              title="Hapus proyek"
             >×</button>
           </div>
         ))}
 
-        <div className="section-label">Demonstration library (synthetic)</div>
+        <div className="section-label">Pustaka demonstrasi (sintetis)</div>
         {p.demos.map((d) => (
           <div
             key={d.id}
             className={`tree-item ${p.activeDemoId === d.id ? "on" : ""}`}
             onClick={() => p.onPickDemo(d.id)}
-            title={`${d.title} — ${d.domain}. SYNTHETIC demonstration data.`}
+            title={`${d.title} — ${d.domain}. Data demonstrasi SINTETIS.`}
           >
             <span className="dot" style={{ background: d.dimension === "terrain" ? "#a78bfa" : "#22c55e" }} />
             <span className="tree-label">{d.title}</span>
@@ -72,20 +70,20 @@ export default function Explorer(p: Props) {
           </div>
         ))}
 
-        {/* ---- active model tree ---- */}
+        {/* ---- pohon model aktif ---- */}
         {m && (
           <>
             <div className="section-label">Model · {m.name}</div>
             <div className="tree-group">
               <div className="tree-item" style={{ cursor: "default" }}>
                 <span className="dot" style={{ background: "#64748b" }} />
-                <span className="tree-label">Levels &amp; grids</span>
+                <span className="tree-label">Level &amp; grid</span>
                 <span className="tree-count">{levels.length}</span>
               </div>
               {levels.map((y) => (
                 <div key={y} className="tree-item tree-sub" style={{ cursor: "default" }}>
                   <span className="tree-label">Level +{y.toFixed(2)} m</span>
-                  <span className="tree-count">{m.nodes.filter((n) => Math.abs(n.y - y) < 1e-6).length} nodes</span>
+                  <span className="tree-count">{m.nodes.filter((n) => Math.abs(n.y - y) < 1e-6).length} titik</span>
                 </div>
               ))}
             </div>
@@ -93,7 +91,7 @@ export default function Explorer(p: Props) {
             <div className="tree-group">
               <div className="tree-item" style={{ cursor: "default" }}>
                 <span className="dot" style={{ background: "#94a3b8" }} />
-                <span className="tree-label">Structural members</span>
+                <span className="tree-label">Anggota struktur</span>
                 <span className="tree-count">{m.members.length}</span>
               </div>
               {m.members.map((mm) => (
@@ -112,8 +110,8 @@ export default function Explorer(p: Props) {
             <div className="tree-group">
               <div className="tree-item" style={{ cursor: "default" }}>
                 <span className="dot" style={{ background: "#22c55e" }} />
-                <span className="tree-label">Supports</span>
-                <span className="tree-count">{restraintCount}</span>
+                <span className="tree-label">Tumpuan</span>
+                <span className="tree-count">{supports.length}</span>
               </div>
               {supports.map((n) => (
                 <div
@@ -122,7 +120,7 @@ export default function Explorer(p: Props) {
                   onClick={() => p.onSelect({ kind: "node", id: n.id })}
                 >
                   <span className="tree-label">{n.id}</span>
-                  <span className="tree-count">{n.restraint.filter(Boolean).length}DOF</span>
+                  <span className="tree-count">{n.restraint.filter(Boolean).length} DOF</span>
                 </div>
               ))}
             </div>
@@ -130,7 +128,7 @@ export default function Explorer(p: Props) {
             <div className="tree-group">
               <div className="tree-item" style={{ cursor: "default" }}>
                 <span className="dot" style={{ background: "#f472b6" }} />
-                <span className="tree-label">Load cases</span>
+                <span className="tree-label">Kasus beban</span>
                 <span className="tree-count">{m.member_loads.length + m.nodal_loads.length}</span>
               </div>
               {m.member_loads.map((l, i) => (
@@ -152,7 +150,7 @@ export default function Explorer(p: Props) {
             <div className="tree-group">
               <div className="tree-item" style={{ cursor: "default" }}>
                 <span className="dot" style={{ background: "#f59e0b" }} />
-                <span className="tree-label">Materials</span>
+                <span className="tree-label">Material</span>
                 <span className="tree-count">{m.materials.length}</span>
               </div>
               {m.materials.map((mat) => (
@@ -166,7 +164,7 @@ export default function Explorer(p: Props) {
             <div className="tree-group">
               <div className="tree-item" style={{ cursor: "default" }}>
                 <span className="dot" style={{ background: "#a78bfa" }} />
-                <span className="tree-label">Section profiles</span>
+                <span className="tree-label">Profil penampang</span>
                 <span className="tree-count">{m.sections.length}</span>
               </div>
               {m.sections.map((s) => (

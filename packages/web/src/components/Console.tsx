@@ -22,19 +22,26 @@ export default function Console({
     if (ref.current) ref.current.scrollTop = ref.current.scrollHeight;
   }, [lines]);
 
+  const statusID: Record<string, string> = {
+    idle: "menganggur",
+    solving: "menghitung",
+    converged: "konvergen",
+    error: "galat",
+  };
+
   return (
     <div className="console">
       <div className="console-head">
         <span style={{ fontSize: 9, letterSpacing: "0.16em", color: "var(--txt-3)", textTransform: "uppercase" }}>
-          Engineering Console
+          Konsol Teknik
         </span>
         <span className={`badge ${solverState.status === "converged" ? "ok" : solverState.status === "error" ? "bad" : "muted"}`}>
-          solver: {solverState.status}
+          solver: {statusID[solverState.status] ?? solverState.status}
         </span>
         {solverState.dof !== null && <span className="mono small muted">DOF {solverState.dof}</span>}
         <div className="grow" />
-        <span className="mono small muted">{lines.length} events</span>
-        <button className="btn sm ghost" onClick={onClear}>Clear</button>
+        <span className="mono small muted">{lines.length} peristiwa</span>
+        <button className="btn sm ghost" onClick={onClear}>Bersihkan</button>
       </div>
       <div className="console-log" ref={ref}>
         {lines.map((l) => (

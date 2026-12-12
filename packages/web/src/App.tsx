@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  api, type AnalysisResult, type BenchmarkReport, type DemoMeta, type DemoResult,
-  type ProjectSummary, type RetainingWallDemo, type RoadEarthworkDemo, type SteelSection,
-  type Standard, type StructuralModel,
+  api, type AnalysisResult, type BenchmarkReport, type DemoMeta, type ProjectSummary,
+  type RetainingWallDemo, type RoadEarthworkDemo, type Standard, type SteelSection,
+  type StructuralModel,
 } from "./lib/api";
 import { extents, isStructuralModel } from "./lib/engineering";
+import { fmtID } from "./lib/calc";
+import {
+  WORKSPACES, STATUS_LABEL, workspaceStats, type CenterView, type Workspace,
+} from "./lib/workspaces";
 import Console, { mkLog, type LogLine } from "./components/Console";
 import Explorer, { type Selection } from "./components/Explorer";
 import Properties from "./components/Properties";
@@ -13,14 +17,23 @@ import FrameViewport2D from "./components/FrameViewport2D";
 import MassingViewport3D from "./components/MassingViewport3D";
 import TerrainWorkspace from "./components/TerrainWorkspace";
 import StandardsWorkspace from "./components/StandardsWorkspace";
+import WorkspaceCatalog from "./components/WorkspaceCatalog";
+import PrintCenter from "./components/PrintCenter";
 
-type CenterView = "model2d" | "massing" | "results" | "terrain" | "standards";
 type DiagMode = "none" | "deformed" | "N" | "V" | "M";
 type Tab = "member" | "node" | "reaction" | "modes" | "trace";
+type View = CenterView;
 
-const RIBBON_TABS = [
-  "File", "Edit", "View", "Insert", "Geometry", "Structure", "Analyze",
-  "Simulate", "BIM", "Survey", "Construction", "Reports", "Tools",
+const RIBBON: { key: string; view: View }[] = [
+  { key: "Berkas", view: "proyek" },
+  { key: "Ruang Kerja", view: "proyek" },
+  { key: "Geometri", view: "massing" },
+  { key: "Struktur", view: "model2d" },
+  { key: "Analisis", view: "results" },
+  { key: "Survei", view: "terrain" },
+  { key: "Standar", view: "standards" },
+  { key: "Laporan", view: "results" },
+  { key: "Cetak", view: "cetak" },
 ];
 
 export default function App() {
@@ -41,7 +54,7 @@ export default function App() {
   const [result, setResult] = useState<AnalysisResult | null>(null);
   const [selection, setSelection] = useState<Selection>({ kind: null, id: null });
 
-  const [view, setView] = useState<CenterView>("model2d");
+  const [view, setView] = useState<View>("proyek");
   const [diag, setDiag] = useState<DiagMode>("none");
   const [exaggeration, setExaggeration] = useState(60);
   const [showLoads, setShowLoads] = useState(true);
@@ -56,7 +69,8 @@ export default function App() {
   const [solverState, setSolverState] = useState<{ status: string; dof: number | null }>({ status: "idle", dof: null });
   const [resTab, setResTab] = useState<Tab>("member");
   const [saveBusy, setSaveBusy] = useState(false);
-  const [activeRibbon, setActiveRibbon] = useState("Analyze");
+  const [activeRibbon, setActiveRibbon] = useState("Ruang Kerja");
+  const [selectedWorkspace, setSelectedWorkspace] = useState<Workspace | null>(null);
 
   const log = useCallback((level: LogLine["level"], msg: string) => {
     setLogs((l) => [...l.slice(-400), mkLog(level, msg)]);
@@ -67,27 +81,30 @@ export default function App() {
     let cancelled = false;
     (async () => {
       try {
-        const [d, p, s, b, st] = await Promise.all([api.demos(), api.projects(), api.sections(), api.benchmarks(), api.standards()]);
+        const [d, p, s, b, st] = await Promise.all([
+          api.demos(), api.projects(), api.sections(), api.benchmarks(), api.standards(),
+        ]);
         if (cancelled) return;
         setDemos(d); setProjects(p); setSections(s); setBench(b); setStandards(st);
-        log("ok", `API connected · ${d.length} demonstration projects · ${s.length} steel sections · ${st.length} standards registered`);
+        log("ok", `API terhubung · ${d.length} proyek demonstrasi · ${s.length} profil baja · ${st.length} standar terdaftar`);
         log(b.all_passed ? "ok" : "err",
-          `Solver validation suite: ${b.passed}/${b.count} analytical benchmarks ${b.all_passed ? "PASS" : "FAIL"}`);
+          `Uji validasi solver: ${b.passed}/${b.count} benchmark analitik ${b.all_passed ? "LULUS" : "GAGAL"}`);
         b.results.forEach((r) => {
           log(r.passed ? "solver" : "err",
-            `  ${r.passed ? "PASS" : "FAIL"} ${r.name}: computed ${r.computed.toPrecision(6)} vs expected ${r.expected.toPrecision(6)} (rel err ${(r.rel_error * 100).toFixed(4)}%, tol ${(r.tolerance * 100).toFixed(2)}%)`);
+            `  ${r.passed ? "LULUS" : "GAGAL"} ${r.name}: dihitung ${r.computed.toPrecision(6)} vs analitik ${r.expected.toPrecision(6)} (galat relatif ${(r.rel_error * 100).toFixed(4)}%)`);
         });
-        if (p.length > 0) log("info", `${p.length} saved project(s) available in the explorer.`);
+        if (p.length > 0) log("info", `${p.length} proyek tersimpan tersedia di penjelajah.`);
+        log("info", "Selamat datang. Buka menu 'Ruang Kerja' untuk melihat 28 workspace dan statusnya.");
       } catch (e) {
-        log("err", `Cannot reach the API: ${(e as Error).message}. Is the FastAPI service running on /api?`);
+        log("err", `Tidak dapat menghubungi API: ${(e as Error).message}. Pastikan layanan FastAPI berjalan di /api.`);
       }
     })();
     return () => { cancelled = true; };
   }, [log]);
 
-  /* ---------------- model loading ---------------- */
+  /* ---------------- pemuatan model ---------------- */
   const loadDemo = useCallback(async (id: string) => {
-    log("info", `Loading demonstration project '${id}'…`);
+    log("info", `Memuat proyek demonstrasi '${id}'…`);
     setActiveProjectId(null); setActiveProjectName(null);
     setResult(null); setSelection({ kind: null, id: null }); setSolverState({ status: "idle", dof: null });
     try {
@@ -96,53 +113,53 @@ export default function App() {
       if (isStructuralModel(data)) {
         setModel(data);
         setNonStructuralDemo(null);
-        setView("model2d");
-        log("ok", `Model '${data.name}' loaded: ${data.nodes.length} nodes, ${data.members.length} members, ${data.member_loads.length + data.nodal_loads.length} load entries.`);
-        log("warn", `Demonstration data is SYNTHETIC / illustrative. ${data.notes ?? ""}`);
+        setView(data.dimension === "3D" ? "massing" : "model2d");
+        setActiveRibbon("Struktur");
+        log("ok", `Model '${data.name}' dimuat: ${data.nodes.length} titik, ${data.members.length} anggota, ${data.member_loads.length + data.nodal_loads.length} entri beban.`);
+        log("warn", `Data demonstrasi bersifat SINTETIS / ilustratif. ${data.notes ?? ""}`);
       } else {
         setModel(null);
         setNonStructuralDemo(data as RoadEarthworkDemo | RetainingWallDemo);
         setView("results");
-        log("ok", `Loaded non-structural demo: ${(data as RoadEarthworkDemo).type}.`);
+        log("ok", `Demo non-struktural dimuat: ${(data as RoadEarthworkDemo).type}.`);
         log("warn", (data as RoadEarthworkDemo).notes);
       }
     } catch (e) {
-      log("err", `Failed to load demo: ${(e as Error).message}`);
+      log("err", `Gagal memuat demo: ${(e as Error).message}`);
     }
   }, [log]);
 
   const openProject = useCallback(async (p: ProjectSummary) => {
-    log("info", `Opening project '${p.name}' v${p.version}…`);
+    log("info", `Membuka proyek '${p.name}' v${p.version}…`);
     try {
       const full = await api.project(p.id);
       const data = full.data as Record<string, unknown>;
-      if (data && data.model && typeof data.model === "object") {
-        const m = data.model as StructuralModel;
-        if (Array.isArray(m.nodes) && Array.isArray(m.members)) {
-          setModel(m);
-          setActiveProjectId(p.id);
-          setActiveProjectName(p.name);
-          setActiveDemoId(null);
-          setNonStructuralDemo(null);
-          setResult((data.result as AnalysisResult) ?? null);
-          setSelection({ kind: null, id: null });
-          setView("model2d");
-          log("ok", `Project loaded: ${m.nodes.length} nodes, ${m.members.length} members.`);
-          return;
-        }
+      const m = data?.model as StructuralModel | undefined;
+      if (m && Array.isArray(m.nodes) && Array.isArray(m.members)) {
+        setModel(m);
+        setActiveProjectId(p.id);
+        setActiveProjectName(p.name);
+        setActiveDemoId(null);
+        setNonStructuralDemo(null);
+        setResult((data.result as AnalysisResult) ?? null);
+        setSelection({ kind: null, id: null });
+        setView(m.dimension === "3D" ? "massing" : "model2d");
+        setActiveRibbon("Struktur");
+        log("ok", `Proyek dimuat: ${m.nodes.length} titik, ${m.members.length} anggota.`);
+        return;
       }
-      log("warn", `Project '${p.name}' contains demo metadata only (structural model not embedded). Showing saved dataset.`);
-      const demoId = (data.demoId as string) ?? null;
+      const demoId = (data?.demoId as string) ?? null;
       if (demoId) await loadDemo(demoId);
+      else log("warn", `Proyek '${p.name}' tidak memuat model struktur.`);
     } catch (e) {
-      log("err", `Failed to open project: ${(e as Error).message}`);
+      log("err", `Gagal membuka proyek: ${(e as Error).message}`);
     }
   }, [loadDemo, log]);
 
   const saveProject = useCallback(async (kind: "new" | "version") => {
     if (!model) return;
     const base = activeProjectName ?? model.name;
-    const name = kind === "new" ? window.prompt("Project name", base) : base;
+    const name = kind === "new" ? window.prompt("Nama proyek", base) : base;
     if (!name) return;
     setSaveBusy(true);
     try {
@@ -153,55 +170,49 @@ export default function App() {
       } else {
         created = await api.saveVersion(activeProjectId, { name, dimension: model.dimension ?? "2D", data: payload.data });
       }
-      const list = await api.projects();
-      setProjects(list);
+      setProjects(await api.projects());
       setActiveProjectId(created.id);
       setActiveProjectName(name);
-      log("ok", `Project saved: '${name}' → id ${created.id.slice(0, 12)} (v${created.version}).`);
+      log("ok", `Proyek tersimpan: '${name}' → id ${created.id.slice(0, 12)} (v${created.version}).`);
     } catch (e) {
-      log("err", `Save failed: ${(e as Error).message}`);
+      log("err", `Gagal menyimpan: ${(e as Error).message}`);
     } finally {
       setSaveBusy(false);
     }
   }, [model, activeProjectName, activeDemoId, result, activeProjectId, log]);
 
   const deleteProject = useCallback(async (id: string) => {
-    if (!window.confirm("Delete this project permanently?")) return;
+    if (!window.confirm("Hapus proyek ini secara permanen?")) return;
     try {
       await api.deleteProject(id);
       setProjects(await api.projects());
       if (activeProjectId === id) { setActiveProjectId(null); setActiveProjectName(null); }
-      log("ok", `Project ${id.slice(0, 12)} deleted.`);
+      log("ok", `Proyek ${id.slice(0, 12)} dihapus.`);
     } catch (e) {
-      log("err", `Delete failed: ${(e as Error).message}`);
+      log("err", `Gagal menghapus: ${(e as Error).message}`);
     }
   }, [activeProjectId, log]);
 
   const newProject = useCallback(() => {
-    const template = model;
     setActiveProjectId(null);
     setActiveProjectName(null);
-    if (template) {
-      log("info", "New project: ready to save the current model under a new name. Use File → Save as new project.");
-    } else {
-      log("warn", "New project: load a demonstration model first, then File → Save as new project.");
-    }
+    if (model) log("info", "Proyek baru: model saat ini siap disimpan dengan nama baru (Berkas → Simpan proyek baru).");
+    else log("warn", "Proyek baru: muat model demonstrasi terlebih dahulu.");
   }, [model, log]);
 
-  /* ---------------- analysis ---------------- */
+  /* ---------------- analisis ---------------- */
   const runAnalysis = useCallback(async (withModal: boolean) => {
     if (!model) return;
     setRunning(true);
     setSolverState({ status: "solving", dof: null });
-    log("solver", `Assembling global stiffness matrix for '${model.name}' (${model.dimension}, ${model.members.length} members)…`);
-    log("info", `Analysis run requested — solver: direct stiffness, options: self-weight=${includeSelfWeight}, modal=${withModal}${withModal ? `, ${numModes} modes` : ""}.`);
+    log("solver", `Menyusun matriks kekakuan global untuk '${model.name}' (${model.dimension}, ${model.members.length} anggota)…`);
+    log("info", `Permintaan analisis — solver: kekakuan langsung, opsi: berat sendiri=${includeSelfWeight}, modal=${withModal}${withModal ? `, ${numModes} mode` : ""}.`);
     try {
       let res: AnalysisResult;
       if (activeDemoId) {
         res = await api.analyzeDemo(activeDemoId);
         if (withModal) {
-          const full = await api.analyze(model, { modal: true, num_modes: numModes, include_self_weight: includeSelfWeight });
-          res = full;
+          res = await api.analyze(model, { modal: true, num_modes: numModes, include_self_weight: includeSelfWeight });
         }
       } else {
         res = await api.analyze(model, { modal: withModal, num_modes: numModes, include_self_weight: includeSelfWeight });
@@ -209,75 +220,82 @@ export default function App() {
       setResult(res);
       setSolverState({ status: res.solver_status, dof: res.dof_count });
       setDiag("deformed");
-      setView("model2d");
       log(res.solver_status === "converged" ? "ok" : "err",
-        `Solver ${res.solver_status}. DOF=${res.dof_count}. Max displacement = ${(res.max_displacement * 1000).toFixed(4)} mm.`);
-      log("solver", `Method: ${res.method}. ${res.notes}`);
+        `Solver ${res.solver_status === "converged" ? "konvergen" : res.solver_status}. DOF=${res.dof_count}. Perpindahan maksimum = ${fmtID(res.max_displacement * 1000, 4)} mm.`);
+      log("solver", `Metode: ${res.method}. ${res.notes}`);
       if (res.frequencies_hz?.length) {
-        log("solver", `Natural frequencies (Hz): ${res.frequencies_hz.map((f) => f.toFixed(3)).join(", ")}`);
+        log("solver", `Frekuensi alami (Hz): ${res.frequencies_hz.map((f) => fmtID(f, 3)).join("; ")}`);
       }
-      log("warn", "Result classification: PRELIMINARY NUMERICAL ANALYSIS. No code design checks were applied. Not for construction without qualified review.");
+      log("warn", "Klasifikasi hasil: ANALISIS NUMERIK PENDAHULUAN. Tidak ada pemeriksaan desain kode. Tidak untuk konstruksi tanpa tinjauan engineer.");
+      log("info", "Buka menu Cetak untuk menghasilkan laporan perhitungan dari hasil ini.");
     } catch (e) {
       setSolverState({ status: "error", dof: null });
-      log("err", `Analysis failed: ${(e as Error).message}`);
+      log("err", `Analisis gagal: ${(e as Error).message}`);
     } finally {
       setRunning(false);
     }
   }, [model, activeDemoId, includeSelfWeight, numModes, log]);
 
-  /* ---------------- csv export ---------------- */
+  /* ---------------- ekspor CSV ---------------- */
   const exportCsv = useCallback(() => {
     if (!model || !result) return;
     const lines: string[] = [];
-    lines.push("CIVILCONSTRUCT 3D ENTERPRISE - RESULT EXPORT");
+    lines.push("CIVILCONSTRUCT 3D ENTERPRISE - EKSPOR HASIL");
     lines.push(`Model,${model.name}`);
-    lines.push(`Method,${result.method}`);
+    lines.push(`Metode,${result.method}`);
     lines.push(`Status,${result.solver_status}`);
     lines.push(`DOF,${result.dof_count}`);
-    lines.push(`Generated,${new Date().toISOString()}`);
-    lines.push("CLASSIFICATION,PRELIMINARY NUMERICAL ANALYSIS - NOT A CODE-COMPLIANT DESIGN");
+    lines.push(`Dibuat,${new Date().toISOString()}`);
+    lines.push("KLASIFIKASI,ANALISIS NUMERIK PENDAHULUAN - BUKAN DESAIN MEMENUHI KODE");
     lines.push("");
-    lines.push("MEMBER RESULTS (N, V, M in N and N.m)");
-    lines.push("Member,Section,Length_m,N_i,N_j,V_i,V_j,M_i,M_j,T_i");
+    lines.push("HASIL ANGGOTA (N, V, M dalam N dan N.m)");
+    lines.push("Anggota,Penampang,Panjang_m,N_i,N_j,V_i,V_j,M_i,M_j,T_i");
     for (const m of model.members) {
       const f = result.member_forces[m.id];
       if (!f) continue;
       lines.push([m.id, m.section_id, f.length, f.axial_i, f.axial_j, f.shear_y_i, f.shear_y_j, f.moment_z_i, f.moment_z_j, f.torsion_i ?? 0].join(","));
     }
     lines.push("");
-    lines.push("NODAL DISPLACEMENTS (m, rad)");
-    lines.push("Node,x,y,ux,uy,rz");
+    lines.push("PERPINDAHAN NODAL (m, rad)");
+    lines.push("Titik,x,y,ux,uy,rz");
     for (const n of model.nodes) {
       const d = result.displacements[n.id] ?? [0, 0, 0];
       lines.push([n.id, n.x, n.y, d[0], d[1], d[2] ?? 0].join(","));
     }
     lines.push("");
-    lines.push("SUPPORT REACTIONS (N, N.m)");
-    lines.push("Node,Rx,Ry,Mz");
+    lines.push("REAKSI TUMPUAN (N, N.m)");
+    lines.push("Titik,Rx,Ry,Mz");
     for (const [id, r] of Object.entries(result.reactions)) {
       lines.push([id, r[0] ?? 0, r[1] ?? 0, r[2] ?? 0].join(","));
     }
     const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `civilconstruct_results_${Date.now()}.csv`;
+    a.download = `civilconstruct_hasil_${Date.now()}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
-    log("info", "Result tables exported as CSV (with method, status and classification header).");
+    log("info", "Tabel hasil diekspor ke CSV (disertai metode, status dan klasifikasi).");
   }, [model, result, log]);
 
-  /* ---------------- derived ---------------- */
+  /* ---------------- turunan ---------------- */
   const demoMeta = useMemo(() => demos.find((d) => d.id === activeDemoId) ?? null, [demos, activeDemoId]);
   const ext = useMemo(() => (model ? extents(model) : null), [model]);
+  const stats = workspaceStats();
 
   const handleSelect = useCallback((s: Selection) => {
     setSelection(s);
-    if (s.kind === "member") setView("model2d");
+    if (s.kind === "member") { setView("model2d"); setActiveRibbon("Struktur"); }
   }, []);
 
-  const selectMember = useCallback((id: string) => {
-    setSelection({ kind: "member", id });
-  }, []);
+  const openView = useCallback((v: View) => {
+    setView(v);
+    const map: Record<string, string> = {
+      proyek: "Ruang Kerja", model2d: "Struktur", massing: "Geometri",
+      results: "Laporan", terrain: "Survei", standards: "Standar", cetak: "Cetak",
+    };
+    if (map[v]) setActiveRibbon(map[v]);
+    if (v === "cetak") log("info", "Pusat Cetak: pilih dokumen di kiri, lalu 'Cetak / Simpan PDF'.");
+  }, [log]);
 
   /* ---------------- render ---------------- */
   return (
@@ -289,34 +307,31 @@ export default function App() {
             <span className="brand-mark"><span /><span /><span /></span>
             CIVILCONSTRUCT 3D
           </div>
-          <div className="brand-sub">Enterprise · engineering laboratory</div>
+          <div className="brand-sub">Enterprise · laboratorium teknik</div>
         </div>
         <div className="tabs">
-          {RIBBON_TABS.map((t) => (
-            <button key={t} className={`tab ${activeRibbon === t ? "on" : ""}`} onClick={() => {
-              setActiveRibbon(t);
-              if (t === "Analyze") { setView("model2d"); log("info", "Analyze ribbon: choose a model, then run the direct stiffness solver."); }
-              if (t === "Reports") { setView("results"); log("info", "Reports ribbon: result tables with full traceability."); }
-              if (t === "BIM") { setView("massing"); log("info", "BIM ribbon: geometry massing viewport (visualisation only, not an FEM result)."); }
-              if (t === "File") { log("info", "File: use New / Save project in the explorer header, or load a demonstration model."); }
-              if (t === "Survey") { setView("terrain"); log("info", "Survey ribbon: terrain / earthwork workspace (grid-based cut & fill)."); }
-              if (t === "Tools") { setView("standards"); log("info", "Tools ribbon: engineering standards registry with honest validation status."); }
-            }}>{t}</button>
+          {RIBBON.map((t) => (
+            <button key={t.key} className={`tab ${activeRibbon === t.key ? "on" : ""}`} onClick={() => {
+              setActiveRibbon(t.key);
+              setView(t.view);
+              if (t.key === "Ruang Kerja") log("info", "Katalog 28 workspace — status tiap modul dinyatakan terbuka.");
+              if (t.key === "Cetak") log("info", "Pusat Cetak: dokumen, gambar, dan jadwal BIM dari data nyata.");
+            }}>{t.key}</button>
           ))}
         </div>
         <div className="ribbon-spacer" />
         <div className="ribbon-status">
-          <button className="btn sm" onClick={() => saveProject("new")} disabled={!model || saveBusy}>Save as project</button>
-          <button className="btn sm" onClick={() => saveProject("version")} disabled={!model || saveBusy}>Save version</button>
+          <button className="btn sm" onClick={() => saveProject("new")} disabled={!model || saveBusy}>Simpan proyek baru</button>
+          <button className="btn sm" onClick={() => saveProject("version")} disabled={!model || saveBusy}>Simpan versi</button>
           <span className={`badge ${bench?.all_passed ? "ok" : bench ? "bad" : "muted"}`}>
-            {bench ? `${bench.passed}/${bench.count} benchmarks` : "checks loading"}
+            {bench ? `${bench.passed}/${bench.count} benchmark` : "memuat uji"}
           </span>
         </div>
       </header>
 
-      {/* ============ WORKSPACE ============ */}
+      {/* ============ AREA KERJA ============ */}
       <div className="workspace">
-        {/* left */}
+        {/* kiri */}
         <aside className="panel" style={{ width: 268, flex: "0 0 268px" }}>
           <Explorer
             projects={projects}
@@ -334,34 +349,33 @@ export default function App() {
           />
         </aside>
 
-        {/* center */}
+        {/* tengah */}
         <main className="center">
-          {/* viewport toolbar */}
-          <div style={{
-            display: "flex", alignItems: "center", gap: 8, padding: "6px 10px",
-            borderBottom: "1px solid var(--line)", background: "var(--bg-1)", flex: "0 0 auto", flexWrap: "wrap",
-          }}>
+          {/* bilah alat */}
+          <div className="viewport-toolbar">
             <div className="seg">
-              <button className={view === "model2d" ? "on" : ""} onClick={() => setView("model2d")}>Model 2D</button>
-              <button className={view === "massing" ? "on" : ""} onClick={() => setView("massing")}>Massing 3D</button>
-              <button className={view === "results" ? "on" : ""} onClick={() => setView("results")}>Results</button>
-              <button className={view === "terrain" ? "on" : ""} onClick={() => setView("terrain")}>Terrain</button>
-              <button className={view === "standards" ? "on" : ""} onClick={() => setView("standards")}>Standards</button>
+              <button className={view === "proyek" ? "on" : ""} onClick={() => openView("proyek")}>Ruang Kerja</button>
+              <button className={view === "model2d" ? "on" : ""} onClick={() => openView("model2d")}>Model 2D</button>
+              <button className={view === "massing" ? "on" : ""} onClick={() => openView("massing")}>Massing 3D</button>
+              <button className={view === "results" ? "on" : ""} onClick={() => openView("results")}>Hasil</button>
+              <button className={view === "terrain" ? "on" : ""} onClick={() => openView("terrain")}>Terain</button>
+              <button className={view === "standards" ? "on" : ""} onClick={() => openView("standards")}>Standar</button>
+              <button className={view === "cetak" ? "on" : ""} onClick={() => openView("cetak")}>Cetak</button>
             </div>
 
-            <div className="seg" title="Viewport display mode">
+            <div className="seg" title="Mode tampilan viewport">
               {(["none", "deformed", "N", "V", "M"] as DiagMode[]).map((d) => (
                 <button key={d} className={diag === d ? "on" : ""} onClick={() => setDiag(d)}
                   disabled={(d === "deformed" || d === "N" || d === "V" || d === "M") && !result}
-                  title={(d === "deformed" || d === "N" || d === "V" || d === "M") && !result ? "Run analysis first" : undefined}
+                  title={(d === "deformed" || d === "N" || d === "V" || d === "M") && !result ? "Jalankan analisis dulu" : undefined}
                 >
-                  {d === "none" ? "Model" : d === "deformed" ? "Deformed" : `${d} diagram`}
+                  {d === "none" ? "Model" : d === "deformed" ? "Terdeformasi" : `Diagram ${d}`}
                 </button>
               ))}
             </div>
 
             <label className="row small" style={{ cursor: "pointer", gap: 5 }}>
-              <input type="checkbox" checked={showLoads} onChange={(e) => setShowLoads(e.target.checked)} /> Loads
+              <input type="checkbox" checked={showLoads} onChange={(e) => setShowLoads(e.target.checked)} /> Beban
             </label>
             <label className="row small" style={{ cursor: "pointer", gap: 5 }}>
               <input type="checkbox" checked={showGrid} onChange={(e) => setShowGrid(e.target.checked)} /> Grid
@@ -370,44 +384,58 @@ export default function App() {
             <div className="grow" />
 
             {result && (
-              <span className="badge info" title="Solver result loaded">
-                {result.solver_status} · {(result.max_displacement * 1000).toFixed(3)} mm
+              <span className="badge info" title="Hasil solver dimuat">
+                {result.solver_status === "converged" ? "konvergen" : result.solver_status} · {fmtID(result.max_displacement * 1000, 3)} mm
               </span>
             )}
-            {demoMeta?.synthetic && <span className="badge warn">synthetic demo</span>}
+            {demoMeta?.synthetic && <span className="badge warn">demo sintetis</span>}
             <button className="btn sm primary" disabled={!model || running} onClick={() => runAnalysis(modal)}
-              title="Run the direct stiffness solver on the current model">
-              {running ? "Solving…" : "Run solver"}
+              title="Jalankan solver kekakuan langsung pada model saat ini">
+              {running ? "Menghitung…" : "Jalankan solver"}
             </button>
           </div>
 
-          {/* viewport body */}
+          {/* isi viewport */}
           <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+            {view === "proyek" && (
+              <WorkspaceCatalog
+                demos={demos}
+                savedProjects={projects.length}
+                benchmarkOk={bench?.all_passed ?? null}
+                benchmarkCount={bench ? `${bench.passed}/${bench.count}` : "-"}
+                standardsCount={standards.length}
+                sectionCount={sections.length}
+                onOpenView={openView}
+                onLoadDemo={loadDemo}
+                onSelect={setSelectedWorkspace}
+                selectedId={selectedWorkspace?.id ?? null}
+              />
+            )}
+
             {view === "model2d" && (
               model && model.dimension === "3D" ? (
                 <div className="empty" style={{ paddingTop: 70 }}>
-                  <b>{model.name}</b> is a full <b>3D</b> model ({model.nodes.length} nodes · {model.members.length} members).<br />
-                  The 2D frame viewport does not project 3D geometry.
+                  <b>{model.name}</b> adalah model <b>3D</b> penuh ({model.nodes.length} titik · {model.members.length} anggota).<br />
+                  Viewport rangka 2D tidak memproyeksikan geometri 3D.
                   <div style={{ marginTop: 14 }}>
-                    <button className="btn primary" onClick={() => setView("massing")}>Open 3D massing viewport</button>
+                    <button className="btn primary" onClick={() => openView("massing")}>Buka viewport massing 3D</button>
                   </div>
                   <div className="note small" style={{ maxWidth: 520, margin: "18px auto 0", textAlign: "left" }}>
-                    The solver analyses all 6 DOF per node. Use <b>Results</b> for the solved
-                    displacements, reactions and member forces in the full 3D system, or run the
-                    analysis to inspect nodal results.
+                    Solver menganalisis seluruh 6 DOF per titik. Gunakan <b>Hasil</b> untuk perpindahan,
+                    reaksi, dan gaya batang pada sistem 3D penuh.
                   </div>
                 </div>
               ) : model ? (
                 <FrameViewport2D
                   model={model} result={result} mode={diag} exaggeration={exaggeration}
                   selected={selection.kind === "member" ? selection.id : null}
-                  onSelect={(id) => (id ? selectMember(id) : setSelection({ kind: null, id: null }))}
+                  onSelect={(id) => (id ? setSelection({ kind: "member", id }) : setSelection({ kind: null, id: null }))}
                   showLoads={showLoads} showGrid={showGrid}
                 />
               ) : (
                 <div className="empty" style={{ paddingTop: 80 }}>
-                  Load a structural demonstration model from the explorer to begin.<br />
-                  <span className="muted small">Terrain / geotechnical demos open in the Results workspace.</span>
+                  Muat model struktur dari penjelajah untuk mulai.<br />
+                  <span className="muted small">Demo terain/geoteknik terbuka di layar Hasil.</span>
                 </div>
               )
             )}
@@ -417,46 +445,52 @@ export default function App() {
                 <MassingViewport3D
                   model={model}
                   selected={selection.kind === "member" ? selection.id : null}
-                  onSelect={(id) => (id ? selectMember(id) : setSelection({ kind: null, id: null }))}
+                  onSelect={(id) => (id ? setSelection({ kind: "member", id }) : setSelection({ kind: null, id: null }))}
                   showSlabs={showSlabs} showSupports={showSupports}
                 />
-              ) : (
-                <div className="empty" style={{ paddingTop: 80 }}>Load a structural demonstration model to view 3D massing.</div>
-              )
+              ) : <div className="empty" style={{ paddingTop: 80 }}>Muat model struktur untuk melihat massing 3D.</div>
             )}
 
             {view === "results" && (
-              <ResultsPanel
-                model={model} result={result} meta={demoMeta} tab={resTab} setTab={setResTab} onExportCsv={exportCsv}
-              />
-            )}
-
-            {/* massing toggles overlay */}
-            {view === "massing" && model && (
-              <div style={{ position: "absolute", top: 10, right: 10, display: "flex", flexDirection: "column", gap: 6, background: "rgba(11,15,20,0.85)", border: "1px solid var(--line)", borderRadius: 4, padding: 8 }}>
-                <label className="row small" style={{ cursor: "pointer", gap: 6 }}>
-                  <input type="checkbox" checked={showSlabs} onChange={(e) => setShowSlabs(e.target.checked)} /> Slabs
-                </label>
-                <label className="row small" style={{ cursor: "pointer", gap: 6 }}>
-                  <input type="checkbox" checked={showSupports} onChange={(e) => setShowSupports(e.target.checked)} /> Footings
-                </label>
-              </div>
+              <>
+                <ResultsPanel
+                  model={model} result={result} meta={demoMeta} tab={resTab} setTab={setResTab} onExportCsv={exportCsv}
+                />
+                {nonStructuralDemo && <NonStructuralDemoPanel demo={nonStructuralDemo} />}
+              </>
             )}
 
             {view === "terrain" && <TerrainWorkspace log={log} />}
             {view === "standards" && <StandardsWorkspace standards={standards} />}
 
-            {/* non-structural demo panel */}
-            {nonStructuralDemo && view === "results" && (
-              <NonStructuralDemoPanel demo={nonStructuralDemo} />
+            {view === "cetak" && (
+              <PrintCenter
+                model={model} result={result} meta={demoMeta} standards={standards}
+                workspaces={WORKSPACES} projectName={activeProjectName}
+                onExportPdf={(title) => {
+                  log("info", `Menyiapkan cetak: ${title}`);
+                  window.print();
+                }}
+              />
+            )}
+
+            {view === "massing" && model && (
+              <div style={{ position: "absolute", top: 10, right: 10, display: "flex", flexDirection: "column", gap: 6, background: "rgba(11,15,20,0.85)", border: "1px solid var(--line)", borderRadius: 4, padding: 8 }}>
+                <label className="row small" style={{ cursor: "pointer", gap: 6 }}>
+                  <input type="checkbox" checked={showSlabs} onChange={(e) => setShowSlabs(e.target.checked)} /> Pelat
+                </label>
+                <label className="row small" style={{ cursor: "pointer", gap: 6 }}>
+                  <input type="checkbox" checked={showSupports} onChange={(e) => setShowSupports(e.target.checked)} /> Pondasi
+                </label>
+              </div>
             )}
           </div>
 
-          {/* console */}
+          {/* konsol */}
           <Console lines={logs} onClear={() => setLogs([])} solverState={solverState} />
         </main>
 
-        {/* right */}
+        {/* kanan */}
         <aside className="panel right" style={{ width: 306, flex: "0 0 306px" }}>
           <Properties
             model={model}
@@ -481,51 +515,49 @@ export default function App() {
       </div>
 
       {/* footer */}
-      {ext && model && (
-        <div style={{
-          flex: "0 0 auto", borderTop: "1px solid var(--line)", background: "var(--bg-1)",
-          padding: "3px 12px", display: "flex", gap: 18, fontSize: 10, color: "var(--txt-3)",
-          fontFamily: "var(--mono)",
-        }}>
-          <span>MODEL {model.id}</span>
-          <span>{model.nodes.length} NODES · {model.members.length} MEMBERS</span>
-          <span>EXTENT {ext.size.x.toFixed(2)} × {ext.size.y.toFixed(2)} m</span>
-          <span>UNITS {model.units.length}/{model.units.force}</span>
-          <span>CS: LOCAL CARTESIAN</span>
-          <span style={{ marginLeft: "auto", color: activeProjectName ? "var(--ok)" : "var(--warn)" }}>
-            {activeProjectName ? `SAVED PROJECT: ${activeProjectName}` : "UNSAVED SESSION"}
-          </span>
-        </div>
-      )}
+      <div className="statusbar">
+        <span>{WORKSPACES.length} WORKSPACE · {stats.tersedia} tersedia · {stats.sebagian} sebagian · {stats.visualisasi} visualisasi · {stats.direncanakan} direncanakan</span>
+        {ext && model && (
+          <>
+            <span>MODEL {model.id}</span>
+            <span>{model.nodes.length} TITIK · {model.members.length} ANGGOTA</span>
+            <span>BENTANG {fmtID(ext.size.x, 2)} × {fmtID(ext.size.y, 2)} m</span>
+            <span>SATUAN {model.units.length}/{model.units.force}</span>
+          </>
+        )}
+        <span style={{ marginLeft: "auto", color: activeProjectName ? "var(--ok)" : "var(--warn)" }}>
+          {activeProjectName ? `PROYEK TERSIMPAN: ${activeProjectName}` : "SESI BELUM DISIMPAN"}
+        </span>
+      </div>
     </div>
   );
 }
 
-/* ---------------- non-structural demo renderer ---------------- */
+/* ---------------- panel demo non-struktural ---------------- */
 function NonStructuralDemoPanel({ demo }: { demo: RoadEarthworkDemo | RetainingWallDemo }) {
   if ("earthwork" in demo) {
     const e = demo.earthwork;
     const s = demo.existing_stats; const d = demo.design_stats;
     return (
       <div className="pad scroll-y" style={{ position: "absolute", inset: 0, background: "var(--bg-0)" }}>
-        <h3 style={{ margin: "0 0 4px", fontSize: 14 }}>Road corridor earthwork (terrain engine)</h3>
+        <h3 style={{ margin: "0 0 4px", fontSize: 14 }}>Pekerjaan tanah koridor jalan (mesin terain)</h3>
         <div className="row wrap" style={{ marginBottom: 12 }}>
-          <span className="badge warn">synthetic demo</span>
+          <span className="badge warn">demo sintetis</span>
           <span className="badge info">{demo.status}</span>
         </div>
         <div className="kv-grid" style={{ marginBottom: 12 }}>
-          <div className="kv"><div className="k">Cut volume</div><div className="v">{e.cut.toFixed(2)} m³</div></div>
-          <div className="kv"><div className="k">Fill volume</div><div className="v">{e.fill.toFixed(2)} m³</div></div>
-          <div className="kv"><div className="k">Net</div><div className="v">{e.net.toFixed(2)} m³</div></div>
-          <div className="kv"><div className="k">Cell area</div><div className="v">{e.cell_area} m²</div></div>
-          <div className="kv"><div className="k">Existing min/max</div><div className="v">{s.min.toFixed(2)} / {s.max.toFixed(2)}</div></div>
-          <div className="kv"><div className="k">Design min/max</div><div className="v">{d.min.toFixed(2)} / {d.max.toFixed(2)}</div></div>
+          <div className="kv"><div className="k">Volume galian</div><div className="v">{fmtID(e.cut)} m³</div></div>
+          <div className="kv"><div className="k">Volume timbunan</div><div className="v">{fmtID(e.fill)} m³</div></div>
+          <div className="kv"><div className="k">Bersih</div><div className="v">{fmtID(e.net)} m³</div></div>
+          <div className="kv"><div className="k">Luas sel</div><div className="v">{fmtID(e.cell_area)} m²</div></div>
+          <div className="kv"><div className="k">Eksisting min/maks</div><div className="v">{fmtID(s.min)} / {fmtID(s.max)}</div></div>
+          <div className="kv"><div className="k">Rencana min/maks</div><div className="v">{fmtID(d.min)} / {fmtID(d.max)}</div></div>
         </div>
         <table className="tbl" style={{ marginBottom: 12 }}>
-          <thead><tr><th>Surface</th><th className="num">min</th><th className="num">max</th><th className="num">mean</th><th className="num">range</th></tr></thead>
+          <thead><tr><th>Permukaan</th><th className="num">min</th><th className="num">maks</th><th className="num">rata²</th><th className="num">beda</th></tr></thead>
           <tbody>
-            <tr><td>Existing ground</td><td className="num">{s.min.toFixed(2)}</td><td className="num">{s.max.toFixed(2)}</td><td className="num">{s.mean.toFixed(2)}</td><td className="num">{s.range.toFixed(2)}</td></tr>
-            <tr><td>Design surface</td><td className="num">{d.min.toFixed(2)}</td><td className="num">{d.max.toFixed(2)}</td><td className="num">{d.mean.toFixed(2)}</td><td className="num">{d.range.toFixed(2)}</td></tr>
+            <tr><td>Tanah eksisting</td><td className="num">{fmtID(s.min)}</td><td className="num">{fmtID(s.max)}</td><td className="num">{fmtID(s.mean)}</td><td className="num">{fmtID(s.range)}</td></tr>
+            <tr><td>Permukaan rencana</td><td className="num">{fmtID(d.min)}</td><td className="num">{fmtID(d.max)}</td><td className="num">{fmtID(d.mean)}</td><td className="num">{fmtID(d.range)}</td></tr>
           </tbody>
         </table>
         <div className="note small">{demo.notes}</div>
@@ -534,20 +566,20 @@ function NonStructuralDemoPanel({ demo }: { demo: RoadEarthworkDemo | RetainingW
   }
   return (
     <div className="pad scroll-y" style={{ position: "absolute", inset: 0, background: "var(--bg-0)" }}>
-      <h3 style={{ margin: "0 0 4px", fontSize: 14 }}>Retaining wall earth pressure (Rankine)</h3>
+      <h3 style={{ margin: "0 0 4px", fontSize: 14 }}>Tekanan tanah dinding penahan (Rankine)</h3>
       <div className="row wrap" style={{ marginBottom: 12 }}>
-        <span className="badge warn">synthetic demo</span>
+        <span className="badge warn">demo sintetis</span>
         <span className="badge info">{demo.status}</span>
       </div>
       <div className="kv-grid" style={{ marginBottom: 12 }}>
-        <div className="kv"><div className="k">Wall height H</div><div className="v">{demo.H} m</div></div>
-        <div className="kv"><div className="k">Unit weight γ</div><div className="v">{demo.gamma} N/m³</div></div>
-        <div className="kv"><div className="k">Friction φ</div><div className="v">{demo.phi_deg}°</div></div>
-        <div className="kv"><div className="k">Backfill slope β</div><div className="v">{demo.beta_deg}°</div></div>
-        <div className="kv"><div className="k">Ka (horizontal)</div><div className="v">{demo.Ka_horizontal.toFixed(4)}</div></div>
-        <div className="kv"><div className="k">P_a (horizontal)</div><div className="v">{(demo.Pa_per_m_horizontal / 1000).toFixed(1)} kN/m</div></div>
-        <div className="kv"><div className="k">Ka (sloped)</div><div className="v">{demo.Ka_sloped.toFixed(4)}</div></div>
-        <div className="kv"><div className="k">P_a (sloped)</div><div className="v">{(demo.Pa_per_m_sloped / 1000).toFixed(1)} kN/m</div></div>
+        <div className="kv"><div className="k">Tinggi dinding H</div><div className="v">{fmtID(demo.H)} m</div></div>
+        <div className="kv"><div className="k">Berat isi γ</div><div className="v">{fmtID(demo.gamma, 0)} N/m³</div></div>
+        <div className="kv"><div className="k">Gesekan φ</div><div className="v">{fmtID(demo.phi_deg, 0)}°</div></div>
+        <div className="kv"><div className="k">Kemiringan β</div><div className="v">{fmtID(demo.beta_deg, 0)}°</div></div>
+        <div className="kv"><div className="k">Ka (horizontal)</div><div className="v">{fmtID(demo.Ka_horizontal, 4)}</div></div>
+        <div className="kv"><div className="k">P_a (horizontal)</div><div className="v">{fmtID(demo.Pa_per_m_horizontal / 1000, 1)} kN/m</div></div>
+        <div className="kv"><div className="k">Ka (miring)</div><div className="v">{fmtID(demo.Ka_sloped, 4)}</div></div>
+        <div className="kv"><div className="k">P_a (miring)</div><div className="v">{fmtID(demo.Pa_per_m_sloped / 1000, 1)} kN/m</div></div>
       </div>
       <div className="note small">{demo.notes}</div>
     </div>
