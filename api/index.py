@@ -356,9 +356,14 @@ class handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(raw)))
         # Set here rather than in vercel.json: the platform-level header rule for
         # /api/(.*) does not reach this Python function, so responses were being
-        # cached at the edge and served stale data (e.g. a health probe still
-        # reporting a row that had been deleted).
-        self.send_header("Cache-Control", "no-store, max-age=0")
+        # cached at the edge and served stale data. Observed in production: a
+        # project deleted from Supabase was still returned by GET /api/projects,
+        # while the same route with any query string returned the truth.
+        #
+        # Both directives matter: `no-store` stops new entries, `no-cache`
+        # allows a shared cache to keep (and then revalidate) entries it already
+        # holds, which is what lets a stale entry be replaced instead of pinned.
+        self.send_header("Cache-Control", "no-store, no-cache, max-age=0, must-revalidate")
         self._cors()
         self.end_headers()
         self.wfile.write(raw)
