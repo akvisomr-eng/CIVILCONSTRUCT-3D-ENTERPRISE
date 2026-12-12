@@ -329,18 +329,19 @@ export const WORKSPACES: Workspace[] = [
     group: "Struktur",
     status: "sebagian",
     summary:
-      "Pondasi telapak (daya dukung + penurunan + geser pons) dan tiang tunggal dapat dihitung; rakit & grup tiang belum ada.",
+      "Pondasi telapak (daya dukung + penurunan + geser pons), tiang tunggal, dan grup tiang (efisiensi Converse-Labarre vs keruntuhan blok); rakit belum ada.",
     done: [
       "Representasi tumpuan jepit/sendi pada model",
       "Daya dukung telapak: Terzaghi jalur/persegi/lingkaran dengan SF",
       "Penurunan elastis telapak (fleksibel & kaku)",
       "Geser pons telapak (SNI 2847 22.6)",
       "Kapasitas tiang tunggal dari tahanan selimut & ujung",
-      "Layar fondasi: daya dukung dangkal & tiang tunggal dengan input parameter tanah pengguna",
+      "Layar fondasi: daya dukung dangkal, tiang tunggal & grup tiang dengan input parameter tanah pengguna",
+      "Grup tiang: efisiensi Converse-Labarre & keruntuhan blok (yang menentukan diambil terkecil)",
     ],
     gaps: [
       "Pondasi rakit (mat) dan analisis tanah–struktur",
-      "Grup tiang & faktor efisiensi",
+      "Penurunan grup tiang & distribusi beban per tiang",
       "Penurunan konsolidasi di bawah telapak",
       "Distribusi beban kolom ke tanah (bila > 1 kolom)",
       "Pile cap: geser pons & lentur",

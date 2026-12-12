@@ -443,6 +443,9 @@ export const api = {
   geotechBearing: (body: Record<string, number>) =>
     fetch(`${API}/api/geotech/bearing`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<Record<string, unknown>>),
+  geotechPileGroup: <T,>(body: Record<string, number>) =>
+    fetch(`${API}/api/geotech/pile-group`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
   geotechPile: (body: Record<string, number>) =>
     fetch(`${API}/api/geotech/pile`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<Record<string, unknown>>),

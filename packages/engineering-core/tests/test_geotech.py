@@ -229,3 +229,96 @@ def test_pile_capacity_demand_check():
         diameter=0.4, length=10, skin_friction=30, end_bearing=500, demand=10_000,
     )
     assert res["summary"]["ok"] is False
+
+
+# ---------------------------------------------------------------------------
+# Grup tiang (#12)
+# ---------------------------------------------------------------------------
+def test_pile_group_efficiency_matches_hand_calculation():
+    """η Converse-Labarre untuk 2x2, D=0,4 m, s=1,2 m harus 0,7952."""
+    from cengine import geotech
+
+    r = geotech.pile_group_capacity(
+        diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+        n_rows=2, n_cols=2, spacing=1.2,
+    )
+    import math
+
+    theta = math.degrees(math.atan(0.4 / 1.2))
+    expected = 1 - theta * 2 * 2 / (90 * 4)
+    assert r["efficiency"] == pytest.approx(expected, abs=1e-12)
+    assert r["n_pile"] == 4
+
+
+def test_pile_group_block_failure_matches_hand_calculation():
+    """Blok 1,6 x 1,6 m: 2·(1,6+1,6)·12·30 + 1,6²·2000 = 7.424 kN."""
+    from cengine import geotech
+
+    r = geotech.pile_group_capacity(
+        diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+        n_rows=2, n_cols=2, spacing=1.2,
+    )
+    assert r["group_ultimate_block_kN"] == pytest.approx(7424.0, abs=1e-6)
+
+
+def test_pile_group_governing_is_the_smaller_mechanism():
+    from cengine import geotech
+
+    r = geotech.pile_group_capacity(
+        diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+        n_rows=2, n_cols=2, spacing=1.2,
+    )
+    assert r["group_ultimate_kN"] == min(
+        r["group_ultimate_individual_kN"], r["group_ultimate_block_kN"])
+    assert r["governing"] == (
+        "individual"
+        if r["group_ultimate_individual_kN"] <= r["group_ultimate_block_kN"]
+        else "blok"
+    )
+
+
+def test_pile_group_rejects_too_tight_spacing():
+    """s < 2,5·D ditolak — gesekan selimut bertumpang tindih."""
+    from cengine import geotech
+
+    with pytest.raises(ValueError, match="2,5"):
+        geotech.pile_group_capacity(
+            diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+            n_rows=2, n_cols=2, spacing=0.8,
+        )
+
+
+def test_pile_group_rejects_fractional_count():
+    from cengine import geotech
+
+    with pytest.raises(ValueError, match="bilangan bulat"):
+        geotech.pile_group_capacity(
+            diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+            n_rows=2.5, n_cols=2, spacing=1.2,
+        )
+
+
+def test_pile_group_efficiency_drops_with_more_rows():
+    """Efisiensi turun saat jumlah tiang bertambah (lebih banyak tumpang tindih)."""
+    from cengine import geotech
+
+    small = geotech.pile_group_capacity(
+        diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+        n_rows=2, n_cols=2, spacing=1.2)
+    large = geotech.pile_group_capacity(
+        diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+        n_rows=4, n_cols=4, spacing=1.2)
+    assert large["efficiency"] < small["efficiency"]
+    assert 0.0 < large["efficiency"] <= 1.0
+
+
+def test_pile_group_single_row_single_column_equals_efficiency_one():
+    """m=n=1: tidak ada tumpang tindih, η harus 1."""
+    from cengine import geotech
+
+    r = geotech.pile_group_capacity(
+        diameter=0.4, length=12, skin_friction=30, end_bearing=2000,
+        n_rows=1, n_cols=1, spacing=1.2)
+    assert r["efficiency"] == pytest.approx(1.0, abs=1e-12)
+    assert r["group_ultimate_individual_kN"] == pytest.approx(
+        r["single_pile_ultimate_kN"], rel=1e-12)

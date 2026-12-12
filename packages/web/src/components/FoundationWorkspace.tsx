@@ -11,6 +11,19 @@
 import { useState } from "react";
 import { api } from "../lib/api";
 
+interface GroupResult {
+  n_pile: number;
+  efficiency: number;
+  governing: string;
+  single_pile_ultimate_kN: number;
+  group_ultimate_individual_kN: number;
+  group_ultimate_block_kN: number;
+  group_ultimate_kN: number;
+  group_allowable_kN: number;
+  block_geometry: { width_m: number; depth_m: number };
+  notes: string[];
+}
+
 interface Props {
   log: (level: "info" | "ok" | "warn" | "err" | "solver", msg: string) => void;
 }
@@ -43,12 +56,15 @@ const fmt = (v: number, d = 2) =>
   v.toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d });
 
 export default function FoundationWorkspace({ log }: Props) {
-  const [tab, setTab] = useState<"shallow" | "pile">("shallow");
+  const [tab, setTab] = useState<"shallow" | "pile" | "group">("shallow");
 
   // Daya dukung dangkal (Terzaghi)
   const [bear, setBear] = useState({ c: 25, phi_deg: 30, gamma: 18, B: 1.5, Df: 1.2 });
   // Tiang tunggal
   const [pile, setPile] = useState({ diameter: 0.4, length: 12, skin_friction: 35, end_bearing: 400 });
+  // Grup tiang
+  const [group, setGroup] = useState({ n_rows: 2, n_cols: 2, spacing: 1.2 });
+  const [groupRes, setGroupRes] = useState<GroupResult | null>(null);
 
   const [res, setRes] = useState<DesignResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -57,6 +73,13 @@ export default function FoundationWorkspace({ log }: Props) {
   const run = async () => {
     setBusy(true); setErr(null);
     try {
+      if (tab === "group") {
+        const g = await api.geotechPileGroup<GroupResult>({ ...pile, ...group });
+        setGroupRes(g);
+        log("ok", `Grup tiang ${g.n_pile} tiang: kapasitas izin ${fmt(g.group_allowable_kN)} kN (η=${fmt(g.efficiency, 3)}, menentukan: ${g.governing}).`);
+        log("solver", `Individual ${fmt(g.group_ultimate_individual_kN)} kN vs blok ${fmt(g.group_ultimate_block_kN)} kN.`);
+        return;
+      }
       const r = tab === "shallow"
         ? await api.geotechBearing(bear)
         : await api.geotechPile(pile);
@@ -105,8 +128,12 @@ export default function FoundationWorkspace({ log }: Props) {
           Daya dukung dangkal
         </button>
         <button className={`btn sm${tab === "pile" ? " primary" : ""}`}
-          onClick={() => { setTab("pile"); setRes(null); }}>
+          onClick={() => { setTab("pile"); setRes(null); setGroupRes(null); }}>
           Tiang tunggal
+        </button>
+        <button className={`btn sm${tab === "group" ? " primary" : ""}`}
+          onClick={() => { setTab("group"); setRes(null); setGroupRes(null); }}>
+          Grup tiang
         </button>
       </div>
 
@@ -125,6 +152,13 @@ export default function FoundationWorkspace({ log }: Props) {
             {num("Panjang", pile.length, "L", (v) => setPile({ ...pile, length: v }), "m")}
             {num("Tahanan gesek", pile.skin_friction, "fs", (v) => setPile({ ...pile, skin_friction: v }), "kPa")}
             {num("Tahanan ujung", pile.end_bearing, "qb", (v) => setPile({ ...pile, end_bearing: v }), "kPa")}
+            {tab === "group" && (
+              <>
+                {num("Jumlah baris", group.n_rows, "nr", (v) => setGroup({ ...group, n_rows: v }), "baris")}
+                {num("Jumlah kolom", group.n_cols, "nc", (v) => setGroup({ ...group, n_cols: v }), "kolom")}
+                {num("Jarak tiang", group.spacing, "s", (v) => setGroup({ ...group, spacing: v }), "m")}
+              </>
+            )}
           </>
         )}
         <div className="grow" />
@@ -146,6 +180,17 @@ export default function FoundationWorkspace({ log }: Props) {
               </div></div>
             <div className="kv"><div className="k">Jumlah pemeriksaan</div><div className="v">{res.summary.count}</div></div>
           </div>
+
+          {tab === "group" && groupRes && (
+            <div className="kv-grid" style={{ marginBottom: 12 }}>
+              <div className="kv"><div className="k">Jumlah tiang</div><div className="v mono">{groupRes.n_pile}</div></div>
+              <div className="kv"><div className="k">Efisiensi η</div><div className="v mono">{fmt(groupRes.efficiency, 4)}</div></div>
+              <div className="kv"><div className="k">Menentukan</div><div className="v small">{groupRes.governing}</div></div>
+              <div className="kv"><div className="k">Individual</div><div className="v mono">{fmt(groupRes.group_ultimate_individual_kN, 1)} kN</div></div>
+              <div className="kv"><div className="k">Blok</div><div className="v mono">{fmt(groupRes.group_ultimate_block_kN, 1)} kN</div></div>
+              <div className="kv"><div className="k">Kapasitas izin</div><div className="v mono">{fmt(groupRes.group_allowable_kN, 1)} kN</div></div>
+            </div>
+          )}
 
           <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
             Pemeriksaan

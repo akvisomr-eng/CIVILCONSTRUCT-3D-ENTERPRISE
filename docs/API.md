@@ -653,7 +653,7 @@ Seluruh 28 workspace kini punya layar. Prinsip yang dipakai konsisten:
 | #9 Baja | Pilih profil → D2/E3/F2/G2 | `POST /api/design/steel`, `GET /api/sections/library` |
 | #10 Beton | Balok tulangan tunggal + geser | `POST /api/design/concrete` |
 | #11 Geoteknik | Daya dukung Terzaghi | `POST /api/geotech/bearing` |
-| #12 Pondasi | Telapak & pilar tunggal | `POST /api/geotech/bearing`, `/pile` |
+| #12 Pondasi | Telapak, tiang tunggal, grup tiang | `POST /api/geotech/bearing`, `/pile`, `/pile-group` |
 | #14 Gempa | Spektrum, geser dasar, partisipasi modal | `GET /api/seismic/spectrum`, `POST /api/seismic/base-shear-static`, `GET /api/seismic/demo/modal` |
 | #17 Hidraulik | Kapasitas Manning (rect/trap/circle) | `POST /api/hydraulics/capacity` |
 | #18 Fabrikasi | BBS + pemetaan potong stok | `GET /api/fabrication/demo/bbs`, `POST /api/fabrication/cut` |
@@ -700,3 +700,23 @@ karena indeks DOF 1 pada model 2D adalah perpindahan vertikal, bukan Y.
 Belum ada: amplifikasi situs (`Fa`/`Fv`) sehingga SDS/SD1 harus datang dari
 peta gempa yang berlaku, kombinasi dua arah 100 %/30 %, torsi bawaan & tak
 terduga, CQC, dan analisis riwayat waktu.
+
+### Grup tiang (#12) — dua mekanisme, yang terkecil menentukan
+
+`POST /api/geotech/pile-group` menerima geometri grup (`n_rows`, `n_cols`,
+`spacing`) plus tahanan satuan yang sama dengan rute tiang tunggal. Dua
+mekanisme dihitung dan **yang lebih kecil** dipakai:
+
+- **Jumlah individual berefisiensi** — `η·n·Q_ult` dengan
+  `η = 1 − θ·[(n−1)·m + (m−1)·n]/(90·m·n)` (Converse-Labarre), θ = arctan(D/s).
+- **Keruntuhan blok** — tiang dan tanah di antaranya menahan sebagai satu blok:
+  `2·(B + Lp)·L·fs + B·Lp·qb` dengan `B = (n_cols−1)·s + D`, `Lp = (n_rows−1)·s + D`.
+
+Jarak `s < 2,5·D` **ditolak** dengan alasan tertulis: gesekan selimut antar-tiang
+bertumpang tindih sehingga kedua rumus di atas tidak berlaku. Menghitungnya
+tetap memberi angka wajar — kesalahan yang tidak terlihat.
+
+Contoh terverifikasi: D=0,4 m, L=12 m, fs=30 kPa, qb=2.000 kPa, 2×2, s=1,2 m →
+η=0,7952; individual 2.238,3 kN vs blok 7.424,0 kN → menentukan individual,
+kapasitas izin 895,3 kN (SF 2,5). Penurunan grup dan distribusi beban per tiang
+belum diperiksa.

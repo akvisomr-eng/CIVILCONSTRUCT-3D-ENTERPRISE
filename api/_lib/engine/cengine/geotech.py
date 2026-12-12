@@ -353,3 +353,120 @@ def pile_capacity_single(
             "Faktor efisiensi grup tiang belum diterapkan.",
         ],
     }
+
+
+# ---------------------------------------------------------------------------
+# Grup tiang (#12)
+# ---------------------------------------------------------------------------
+def pile_group_capacity(
+    *,
+    diameter: float,
+    length: float,
+    skin_friction: float,
+    end_bearing: float,
+    n_rows: int,
+    n_cols: int,
+    spacing: float,
+    factor_of_safety: float = 2.5,
+    demand: float = 0.0,
+) -> Dict[str, object]:
+    """Kapasitas grup tiang: efisiensi Converse-Labarre vs keruntuhan blok.
+
+    Dua mekanisme diperiksa dan yang **menentukan diambil yang lebih kecil** —
+    keduanya bisa mendikte bergantung pada jarak tiang:
+
+    1. Jumlah kapasitas individual dikali efisiensi:
+       ``Qg = η·n·Q_ult`` dengan efisiensi Converse-Labarre
+
+           η = 1 − θ·[(n−1)·m + (m−1)·n] / (90·m·n)
+
+       θ = arctan(D/s) dalam derajat, ``m`` = baris, ``n`` = kolom.
+
+    2. Keruntuhan blok: tiang + tanah di antaranya menahan sebagai satu blok,
+       dengan keliling blok ``2(B + Lp)`` dan luas ujung ``B·Lp``:
+
+           Q_blok = 2·(B + Lp)·L·fs + B·Lp·qb
+
+       B = (n_cols−1)·s + D, Lp = (n_rows−1)·s + D.
+
+    ``skin_friction`` dan ``end_bearing`` tetap INPUT pengguna. Modul tidak
+    mengarang nilai dari SPT/CPT.
+    """
+    for name, val in dict(diameter=diameter, length=length, spacing=spacing).items():
+        if not (val > 0):
+            raise ValueError(f"{name} harus > 0, diterima {val!r}")
+    for name, val in dict(n_rows=n_rows, n_cols=n_cols).items():
+        if int(val) != val or val < 1:
+            raise ValueError(f"{name} harus bilangan bulat >= 1, diterima {val!r}")
+    if skin_friction < 0 or end_bearing < 0:
+        raise ValueError("tahanan satuan tidak boleh negatif")
+    if factor_of_safety < 1:
+        raise ValueError("factor_of_safety minimal 1")
+
+    # Jarak pusat-ke-pusat di bawah 2,5D membuat gesekan selimut bertumpang
+    # tindih; SNI 8460 tidak mengizinkannya tanpa analisis khusus. Ditolak,
+    # bukan diam-diam dihitung.
+    if spacing < 2.5 * diameter:
+        raise ValueError(
+            f"spacing {spacing} < 2,5·D ({2.5 * diameter}); jarak tiang terlalu "
+            "rapat sehingga gesekan selimut bertumpang tindih"
+        )
+
+    m = int(n_rows)
+    n = int(n_cols)
+    n_pile = m * n
+
+    area_tip = math.pi * diameter ** 2 / 4.0
+    Qs = math.pi * diameter * length * skin_friction
+    Qb = area_tip * end_bearing
+    Q_ult = Qs + Qb
+
+    theta_deg = math.degrees(math.atan(diameter / spacing))
+    eta = 1.0 - theta_deg * ((n - 1) * m + (m - 1) * n) / (90.0 * m * n)
+    eta = max(0.0, min(1.0, eta))
+
+    q_individual = eta * n_pile * Q_ult
+
+    width = (n - 1) * spacing + diameter
+    depth = (m - 1) * spacing + diameter
+    q_block = 2.0 * (width + depth) * length * skin_friction + width * depth * end_bearing
+
+    governing = "individual" if q_individual <= q_block else "blok"
+    Q_group_ult = min(q_individual, q_block)
+    Q_all = Q_group_ult / factor_of_safety
+
+    checks = [
+        Check(
+            name="Kapasitas grup tiang",
+            clause="Converse-Labarre & keruntuhan blok — input pengguna",
+            demand=demand,
+            capacity=Q_all,
+            unit="kN",
+            ok=demand <= Q_all,
+            detail=(
+                f"n={n_pile} ({m}x{n}), η={eta:.3f}, "
+                f"individual={q_individual:.1f} kN, blok={q_block:.1f} kN, "
+                f"menentukan={governing}, SF={factor_of_safety}"
+            ),
+        )
+    ]
+    return {
+        "checks": checks,
+        "summary": checks_summary(checks),
+        "n_pile": n_pile,
+        "efficiency": eta,
+        "single_pile_ultimate_kN": Q_ult,
+        "group_ultimate_individual_kN": q_individual,
+        "group_ultimate_block_kN": q_block,
+        "group_ultimate_kN": Q_group_ult,
+        "group_allowable_kN": Q_all,
+        "governing": governing,
+        "block_geometry": {"width_m": width, "depth_m": depth},
+        "notes": [
+            "Tahanan satuan adalah INPUT, bukan hasil korelasi SPT/CPT.",
+            "Yang menentukan diambil yang TERKECIL antara jumlah individual "
+            "berefisiensi dan keruntuhan blok.",
+            "Gaya izin grup = Q_ult_grup / SF; SF sama dengan tiang tunggal.",
+            "Penurunan grup dan distribusi beban per tiang belum diperiksa.",
+        ],
+    }

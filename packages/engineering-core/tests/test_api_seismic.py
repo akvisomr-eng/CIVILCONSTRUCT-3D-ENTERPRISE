@@ -126,3 +126,28 @@ def test_modal_demo_reports_its_limits(port):
     joined = " ".join(body["notes"]).lower()
     for limit in ("riwayat waktu", "torsi"):
         assert limit in joined, f"catatan batas harus menyebut {limit}"
+
+
+# ---- grup tiang (#12) -------------------------------------------------------
+
+def test_pile_group_route_returns_efficiency(port):
+    status, body = _post(port, "/api/geotech/pile-group", {
+        "diameter": 0.4, "length": 12, "skin_friction": 30, "end_bearing": 2000,
+        "n_rows": 2, "n_cols": 2, "spacing": 1.2, "demand": 1500,
+    })
+    assert status == 200
+    assert body["n_pile"] == 4
+    assert body["efficiency"] == pytest.approx(0.7952, abs=1e-3)
+    assert body["governing"] in ("individual", "blok")
+    assert body["group_ultimate_kN"] == pytest.approx(
+        min(body["group_ultimate_individual_kN"], body["group_ultimate_block_kN"]))
+
+
+def test_pile_group_route_rejects_tight_spacing_with_reason(port):
+    status, body = _post(port, "/api/geotech/pile-group", {
+        "diameter": 0.4, "length": 12, "skin_friction": 30, "end_bearing": 2000,
+        "n_rows": 2, "n_cols": 2, "spacing": 0.8,
+    })
+    assert status == 400
+    # Alasan harus menyebut sebabnya, bukan sekadar "galat".
+    assert "2,5" in json.dumps(body, ensure_ascii=False)

@@ -338,6 +338,15 @@ def _geotech_slope(_p, _q, _b, body):
     return 200, res
 
 
+@route("POST", "api/geotech/pile-group")
+def _geotech_pile_group(_p, _q, _b, body):
+    """Kapasitas grup tiang: efisiensi Converse-Labarre vs keruntuhan blok."""
+    return 200, _design_result(
+        geotech.pile_group_capacity, body,
+        ["diameter", "length", "skin_friction", "end_bearing",
+         "n_rows", "n_cols", "spacing"])
+
+
 @route("POST", "api/geotech/pile")
 def _geotech_pile(_p, _q, _b, body):
     """Kapasitas tiang tunggal dari tahanan satuan yang diberikan pengguna."""
