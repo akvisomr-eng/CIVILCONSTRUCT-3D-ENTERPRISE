@@ -236,3 +236,110 @@ Operasi proyek menegakkan izin **sebelum** memeriksa ketersediaan
 penyimpanan: `403`/`401` tidak pernah tertutup `503`. Jejak audit bersifat
 append-only dan **penolakan akses pun dicatat**.
 
+---
+
+## Penjadwalan 4D (CPM/PDM)
+
+Metode jalur kritis dengan empat jenis preseden dan lag/lead. Satuan waktu:
+**hari** (bilangan pecahan diperbolehkan).
+
+| Jenis | Arti | Rumus ES penerus |
+|-------|------|------------------|
+| `FS` | finish→start | `EF_pred + lag` |
+| `SS` | start→start | `ES_pred + lag` |
+| `FF` | finish→finish | `EF_pred + lag − durasi_penerus` |
+| `SF` | start→finish | `ES_pred + lag − durasi_penerus` |
+
+`lag` negatif berarti **lead**. Jaringan bersiklus atau preseden yang tidak
+ada **ditolak** dengan `400` dan pesan yang menyebut aktivitas bermasalah —
+tidak pernah menggantung.
+
+### `GET /api/schedule/demo`
+Jadwal contoh sintetis (8 aktivitas). Mengembalikan `duration`,
+`critical_path`, dan per aktivitas: `es`, `ef`, `ls`, `lf`,
+`total_float`, `free_float`, `critical`.
+
+### `POST /api/schedule/compute`
+```json
+{
+  "project_start": 0,
+  "activities": [
+    { "id": "A", "name": "Pondasi", "duration": 2, "cost": 80000000 },
+    { "id": "B", "name": "Kolom", "duration": 3,
+      "predecessors": [["A", "FS", 0]], "resources": { "pekerja": 4 } }
+  ]
+}
+```
+
+### `GET /api/schedule/demo/s-curve`
+Progres dan biaya kumulatif per periode, berakhir tepat di `100%`.
+
+### `GET /api/schedule/demo/resources`
+Histogram beban per sumber daya + nilai puncak (`peak`).
+
+---
+
+## Fabrikasi (bar bending schedule)
+
+Panjang potong **bukan** panjang lurus: kait menambah panjang, bengkokan
+mengurangi (deduction `2d` per tekukan). Kait `90° = +2d`, `135° = +3d`,
+`180° = +6d`. Massa baja dihitung dari `0.006165·d²` kg/m.
+
+### `GET /api/fabrication/demo/bbs`
+Daftar potong contoh: per diameter (`bars`, `length_m`, `mass_kg`) dan total
+`total_mass_kg`.
+
+### `POST /api/fabrication/cut`
+```json
+{ "demands": [6076, 6076, 4038], "stock_length": 12000, "kerf": 0 }
+```
+Pemetaan *first-fit decreasing* ke batang standar. Mengembalikan
+`stock_count`, pola potong per batang, `total_waste_length`, dan
+`waste_percent`. Potongan yang lebih panjang dari batang standar ditolak
+`400`.
+
+---
+
+## Kendali mutu (QC)
+
+Status penerimaan **dihitung**, bukan diklaim.
+
+### `GET /api/quality/inspection`
+Ringkasan checklist: `passed`, `failed`, `open`, `completion_percent`,
+`closed`, `verdict`. Aturan keras: butir berstatus `belum` **tidak** dihitung
+lulus, dan checklist tidak dapat ditutup selama ada butir `gagal` atau belum.
+
+### `POST /api/quality/strength`
+```json
+{ "design_strength": 30, "results": [33.2, 31.5, 29.8], "min_ratio": 0.85 }
+```
+Menerima bila **rata-rata ≥ fc′** dan **nilai minimum ≥ min_ratio·fc′**
+(`min_ratio` bawaan `0.85`). Kriteria ini **disederhanakan** dan dinyatakan
+terbuka di `notes`; bukan pengganti ketentuan SNI/ACI lengkap.
+
+---
+
+## Keselamatan, kesehatan & lingkungan (HSE)
+
+Matriks risiko **5×5** (kemungkinan × keparahan):
+
+| Skor | Tingkat | Tindakan |
+|------|---------|----------|
+| 1–4 | rendah | pantau berkala |
+| 5–9 | sedang | kendali tambahan |
+| 10–15 | tinggi | kendali wajib sebelum kerja |
+| 16–25 | ekstrem | **hentikan pekerjaan** (`stop_work_required`) |
+
+### `GET /api/hse/hazards`
+Register bahaya terurut menurun + rekap `by_level` + bahaya tertinggi.
+
+### `POST /api/hse/risk`
+```json
+{ "likelihood": 3, "severity": 5 }
+```
+Mengembalikan `score`, `level`, dan `required_action`. Di luar `1..5` → `400`.
+
+> **Aturan produk:** modul HSE dan QC hanya **menyarankan**. Tidak ada
+> respons yang menyatakan pekerjaan atau struktur "aman" — keputusan akhir
+> tetap pada pengawas/ahli K3. Aturan ini diuji otomatis di
+> `tests/test_quality.py` dan `tests/test_api_schedule_quality.py`.

@@ -23,7 +23,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_li
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import bim, cad2d, concrete, demo_projects, geotech, hydraulics, rbac, sections, standards, steel, terrain  # noqa: E402
+from cengine import (bim, cad2d, concrete, demo_projects, fabrication, geotech, hydraulics,  # noqa: E402
+                     quality, rbac, schedule4d, sections, standards, steel, terrain)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -538,6 +539,128 @@ def _bim_clash(_p, q, _b, _body):
 def _bim_ifc(_p, _q, _b, _body):
     """Pemetaan entitas ke kelas IFC4 (bukan berkas .ifc)."""
     return 200, clean(bim.to_ifc(bim.demo_house()))
+
+
+# ---- penjadwalan 4D ----
+@route("GET", "api/schedule/demo")
+def _sched_demo(_p, _q, _b, _body):
+    """Jadwal contoh SINTETIS: CPM lengkap, lintasan kritis, biaya."""
+    return 200, clean(schedule4d.schedule(schedule4d.demo_schedule()))
+
+
+@route("GET", "api/schedule/demo/s-curve")
+def _sched_scurve(_p, _q, _b, _body):
+    """Kurva-S progres & biaya per periode."""
+    return 200, clean(schedule4d.s_curve(schedule4d.demo_schedule()))
+
+
+@route("GET", "api/schedule/demo/resources")
+def _sched_res(_p, _q, _b, _body):
+    """Histogram beban sumber daya per periode."""
+    return 200, clean(schedule4d.resource_histogram(schedule4d.demo_schedule()))
+
+
+@route("POST", "api/schedule/compute")
+def _sched_compute(_p, _q, _b, body):
+    """CPM untuk aktivitas yang dikirim pengguna.
+
+    Body: {"activities":[{"id","name","duration","predecessors":[["A","FS",0]],
+           "resources":{"pekerja":2},"cost":0}], "project_start":0}
+    """
+    if not body or not isinstance(body.get("activities"), list) or not body["activities"]:
+        raise ApiError(400, "Field 'activities' wajib berupa daftar tidak kosong")
+
+    try:
+        acts = [
+            schedule4d.Activity(
+                id=str(a["id"]), name=str(a.get("name", a["id"])),
+                duration=float(a["duration"]),
+                predecessors=[(str(p[0]), str(p[1]), float(p[2])) for p in a.get("predecessors", [])],
+                resources={str(k): float(v) for k, v in (a.get("resources") or {}).items()},
+                cost=float(a.get("cost", 0.0)),
+            )
+            for a in body["activities"]
+        ]
+    except (KeyError, TypeError, ValueError, IndexError) as e:
+        raise ApiError(400, f"Aktivitas tidak sah: {e}")
+
+    try:
+        return 200, clean(schedule4d.schedule(acts, project_start=float(body.get("project_start", 0.0))))
+    except schedule4d.ScheduleError as e:
+        raise ApiError(400, str(e))
+
+
+# ---- fabrikasi ----
+@route("GET", "api/fabrication/demo/bbs")
+def _fab_bbs(_p, _q, _b, _body):
+    """Bar bending schedule contoh SINTETIS per diameter."""
+    return 200, clean(fabrication.bbs_summary(fabrication.demo_bbs()))
+
+
+@route("POST", "api/fabrication/cut")
+def _fab_cut(_p, _q, _b, body):
+    """Pemetaan potongan ke panjang standar (first-fit decreasing).
+
+    Body: {"demands":[6076,6076,4038],"stock_length":12000,"kerf":0}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    demands = body.get("demands")
+    if not isinstance(demands, list) or not demands:
+        raise ApiError(400, "Field 'demands' wajib berupa daftar panjang tidak kosong")
+    if "stock_length" not in body:
+        raise ApiError(400, "Field wajib belum ada: stock_length")
+    try:
+        return 200, clean(fabrication.cut_stock(
+            [float(d) for d in demands], float(body["stock_length"]),
+            kerf=float(body.get("kerf", 0.0))))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+# ---- kendali mutu & HSE ----
+@route("GET", "api/quality/inspection")
+def _qc_inspection(_p, _q, _b, _body):
+    """Ringkasan checklist inspeksi contoh SINTETIS."""
+    return 200, clean(quality.inspection_summary(quality.demo_inspection()))
+
+
+@route("GET", "api/hse/hazards")
+def _hse_hazards(_p, _q, _b, _body):
+    """Register bahaya contoh SINTETIS dengan skor risiko 5×5."""
+    return 200, clean(quality.hazard_register(quality.demo_hazards()))
+
+
+@route("POST", "api/hse/risk")
+def _hse_risk(_p, _q, _b, body):
+    """Skor risiko untuk satu bahaya. Body: {"likelihood":3,"severity":5}."""
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        return 200, clean(quality.risk_score(int(body["likelihood"]), int(body["severity"])))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/quality/strength")
+def _qc_strength(_p, _q, _b, body):
+    """Terima/tolak hasil uji kuat tekan terhadap kuat rencana.
+
+    Body: {"design_strength":30,"results":[33.2,31.5],"min_ratio":0.85}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        return 200, clean(quality.concrete_strength_result(
+            design_strength=float(body["design_strength"]),
+            results=[float(r) for r in body["results"]],
+            min_ratio=float(body.get("min_ratio", 0.85))))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
 
 
 # ---- manajemen proyek perusahaan (EPM) ----
