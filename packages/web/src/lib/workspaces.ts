@@ -174,7 +174,7 @@ export const WORKSPACES: Workspace[] = [
       "Pustaka 17 profil baja dihitung dari dimensi nominal (A, I, J, S, r, berat). Pemeriksaan desain belum ada.",
     done: ["17 profil + penampang kustom", "Sifat penampang dari geometri (paralel-axis)", "Dipasok ke solver"],
     gaps: [
-      "Pemeriksaan tarik/tekan/lentur/geser SNI 1729",
+      "Pemeriksaan tarik/tekan/lentur/geser SNI 1729:2020",
       "Tekuk lokal & lateral-torsional",
       "Pustaka sambungan, baut, las",
       "Daftar potong & gambar fabrikasi",
@@ -190,7 +190,7 @@ export const WORKSPACES: Workspace[] = [
     status: "direncanakan",
     summary: "Belum ada modul desain beton. Material beton C25/C30/C35 tersedia untuk analisis, tanpa desain tulangan.",
     done: ["Material beton untuk analisis elastis", "Penampang persegi"],
-    gaps: ["Lentur/geser/punching SNI 2847", "Penulangan & bar bending schedule", "Panjang penyaluran & sambungan"],
+    gaps: ["Lentur/geser/punching SNI 2847:2019", "Penulangan & bar bending schedule", "Panjang penyaluran & sambungan"],
     demoId: "two_story_rc_house",
   },
   {
@@ -245,7 +245,7 @@ export const WORKSPACES: Workspace[] = [
     status: "sebagian",
     summary: "Hanya analisis modal (eigen) yang tersedia. Belum ada respons spektrum maupun riwayat waktu.",
     done: ["Frekuensi alami & bentuk mode"],
-    gaps: ["Spektrum respons SNI 1726/1727", "Analisis riwayat waktu", "Animasi mode & drift antar lantai", "Akselerasi lantai"],
+    gaps: ["Spektrum respons SNI 1726:2019", "Analisis riwayat waktu", "Animasi mode & drift antar lantai", "Akselerasi lantai"],
     view: "results",
   },
   {

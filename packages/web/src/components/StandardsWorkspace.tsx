@@ -27,17 +27,17 @@ export default function StandardsWorkspace({ standards }: { standards: Standard[
       <table className="tbl" style={{ background: "var(--bg-1)", border: "1px solid var(--line)" }}>
         <thead>
           <tr>
-            <th>Standar</th><th>Edisi</th><th>Domain</th><th>Modul</th><th>Klausul</th><th>Status</th>
+            <th>Standar</th><th>Judul</th><th>Edisi</th><th>Domain</th><th>Klausul</th><th>Status</th>
           </tr>
         </thead>
         <tbody>
           {sorted.map((s) => (
             <tr key={s.code}>
-              <td style={{ color: "var(--accent)", fontWeight: 600 }}>{s.code}</td>
-              <td style={{ whiteSpace: "normal", maxWidth: 220 }}>{s.edition}</td>
-              <td style={{ whiteSpace: "normal", maxWidth: 220 }}>{s.domain}</td>
-              <td style={{ whiteSpace: "normal", maxWidth: 260 }}>{s.modules.join(", ")}</td>
-              <td>{s.reference_clauses}</td>
+              <td style={{ color: "var(--accent)", fontWeight: 600, whiteSpace: "nowrap" }}>{s.code}</td>
+              <td style={{ whiteSpace: "normal", minWidth: 240, maxWidth: 320 }}>{s.title}</td>
+              <td style={{ whiteSpace: "normal", maxWidth: 190 }}>{s.edition}</td>
+              <td style={{ whiteSpace: "normal", maxWidth: 190 }}>{s.domain}</td>
+              <td style={{ whiteSpace: "normal", maxWidth: 130 }}>{s.reference_clauses}</td>
               <td>
                 <span className={`badge ${s.validation_status === "implemented" ? "ok" : s.validation_status === "partial" ? "warn" : "muted"}`}>
                   {s.validation_status}

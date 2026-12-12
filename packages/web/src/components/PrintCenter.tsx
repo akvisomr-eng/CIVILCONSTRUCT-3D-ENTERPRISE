@@ -638,8 +638,8 @@ function DocStandards({ standards }: { standards: Standard[] }) {
   return (
     <>
       <div style={h2}>Register Standar</div>
-      <Table head={["Kode", "Edisi", "Domain", "Status Validasi", "Catatan"]}
-        rows={standards.map((s) => [s.code, s.edition, s.domain, s.validation_status.toUpperCase(), s.notes || "—"])} />
+      <Table head={["Kode", "Judul", "Edisi", "Domain", "Status Validasi", "Catatan"]}
+        rows={standards.map((s) => [s.code, s.title, s.edition, s.domain, s.validation_status.toUpperCase(), s.notes || "—"])} />
       <div style={{ fontSize: 8, color: "#900", marginTop: 8, border: "1px solid #c99", background: "#fdf0f0", padding: 6 }}>
         Tidak ada standar yang diaktifkan secara otomatis. Status <b>planned</b>/<b>partial</b> berarti
         pemeriksaan desain belum lengkap dan tidak boleh dianggap memenuhi kode.

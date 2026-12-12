@@ -77,5 +77,19 @@ check("status konvergensi", /konvergen/i.test(text()));
 check("standar desain TIDAK diterapkan", /TIDAK DITERAPKAN/.test(text()));
 check("peringatan bukan desain", /BUKAN PEMERIKSAAN DESAIN/.test(text()));
 
+console.log("\n[Register Standar S-01]");
+[...doc.querySelectorAll(".doc-item")].find(e=>e.textContent.includes("Register Standar")).click();
+await sleep(500);
+const stdText = doc.querySelector(".sheet")?.textContent ?? "";
+const stdHead = [...doc.querySelectorAll(".sheet table thead th")].map(t=>t.textContent.trim());
+check("kolom Judul ada pada register", stdHead.includes("Judul"));
+check("SNI 1726 tercatat sebagai standar gempa",
+  /Tata cara perencanaan ketahanan gempa/.test(stdText) && !/\(Loading\)/.test(stdText));
+check("SNI 1727 tercatat sebagai standar beban",
+  /Beban desain minimum/.test(stdText) && !/\(Seismic\)/.test(stdText));
+check("SNI 8460 tercatat sebagai geoteknik",
+  /Persyaratan perancangan geoteknik/.test(stdText) && !/kuat tekan beton/.test(stdText));
+check("tidak ada edisi rekaan 1726:2018", !/1726:2018/.test(stdText));
+
 console.log(fails.length ? `\nPEMERIKSAAN CETAK GAGAL (${fails.length})` : "\nPEMERIKSAAN CETAK LULUS");
 process.exit(fails.length ? 1 : 0);

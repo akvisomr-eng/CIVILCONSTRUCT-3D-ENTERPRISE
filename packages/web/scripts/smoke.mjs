@@ -147,6 +147,17 @@ await sleep(400);
 check("standards registry rendered", /Register standar teknik/.test(text()));
 check("SNI entries present", /SNI 1726/.test(text()) && /SNI 2847/.test(text()));
 check("validation statuses honest", /planned/.test(text()) && /partial/.test(text()));
+// Guards against the crossed-title / invented-edition data defect: the seismic
+// standard must read as seismic and the load standard as loads.
+check(
+  "SNI 1726 reads as seismic, not loading",
+  /ketahanan gempa/i.test(text()) && !/1726[^]{0,200}\(Loading\)/i.test(text()),
+);
+check(
+  "SNI 1727 reads as loads, not seismic",
+  /beban desain minimum/i.test(text()) && !/1727[^]{0,200}\(Seismic\)/i.test(text()),
+);
+check("no invented SNI 1726:2018 edition", !/1726:2018/i.test(text()));
 
 console.log("\n[9] Project persistence round-trip through the UI");
 window.prompt = () => "Smoke Test Project";
