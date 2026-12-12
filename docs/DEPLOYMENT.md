@@ -323,3 +323,22 @@ chunk menjadi satu skrip klasik:
 
 Yang berubah hanya cara tes memuat kode; build produksi tetap ter-split.
 Verifikasi: smoke **49/49**, print-check **25/25**, pytest **23**, `tsc` 0 galat.
+
+## 12. Pin versi Python untuk fungsi serverless
+
+Log build produksi memperingatkan:
+
+```
+No Python version specified in .python-version, pyproject.toml, or Pipfile.lock.
+Using python version: 3.12
+```
+
+Artinya Vercel memakai Python default 3.12, bukan karena proyek memilihnya, dan
+default itu **akan berubah** di masa depan. Solusinya `api/.python-version`
+berisi `3.12` — diletakkan di `api/` (samping `api/index.py` dan
+`api/requirements.txt`), karena Vercel menyelesaikan pin versi Python relatif
+terhadap direktori fungsi root, bukan root repo. File `/.python-version` di root
+repo tetap dipertahankan untuk tooling lokal.
+
+Diverifikasi lewat log build deployment berikutnya: peringatan hilang dan
+tertulis `Using python version: 3.12 (pinned)`.
