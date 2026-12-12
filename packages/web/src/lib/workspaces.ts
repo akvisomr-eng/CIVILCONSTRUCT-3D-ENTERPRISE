@@ -1,5 +1,5 @@
 /**
- * Katalog 28 MASTER APPLICATION WORKSPACES.
+ * Katalog 30 MASTER APPLICATION WORKSPACES.
  *
  * Setiap workspace menyatakan status SEBENARNYA: tersedia, sebagian,
  * khusus visualisasi, atau direncanakan. Tidak ada tombol palsu: aksi hanya
@@ -39,6 +39,9 @@ export type CenterView =
   | "structural"
   | "boq"
   | "estimation"
+  | "price-master"
+  | "rab"
+  | "cetak"
   | "cetak";
 
 export type WorkspaceStatus = "tersedia" | "sebagian" | "visualisasi" | "direncanakan";
@@ -749,6 +752,56 @@ export const WORKSPACES: Workspace[] = [
     ],
     gaps: ["Gambar detail & penulangan", "Ekspor DXF/IFC/PDF server-side", "Tanda tangan & alur persetujuan"],
     view: "cetak",
+  },
+  {
+    no: 29,
+    id: "price-master",
+    name: "Master Data Harga & AHSP",
+    nameEn: "Price Master Data and Unit Price Analysis",
+    group: "Biaya & Mutu",
+    status: "sebagian",
+    summary:
+      "Gudang harga bahan, upah, alat, dan tarif angkutan milik Anda — wajib bersumber & bertanggal, dengan pemeriksaan umur harga.",
+    done: [
+      "Bahan (harga, satuan, massa jenis, susut), upah harian, sewa alat per jam",
+      "Tarif angkutan per ton-km + biaya bongkar/muat",
+      "Validasi wajib sumber & tanggal; kode ganda ditolak",
+      "Pemeriksaan kesegaran harga: umur, batas, daftar harga basi",
+      "Konversi berat angkutan dari satuan (kg, m³, liter) — tanpa menebak",
+    ],
+    gaps: [
+      "Penyimpanan master data per organisasi (layar memvalidasi, belum menyimpan)",
+      "Impor CSV/Excel AHSP dan indeks harga wilayah",
+      "Riwayat perubahan harga (audit trail) dan persetujuan harga",
+      "Katalog AHSP resmi Permen PUPR 8/2023 sebagai data awal",
+    ],
+    view: "price-master",
+  },
+  {
+    no: 30,
+    id: "rab",
+    name: "Generator RAB",
+    nameEn: "Automatic Cost Estimate Generator",
+    group: "Biaya & Mutu",
+    status: "sebagian",
+    summary:
+      "Susun RAB dari analisa harga satuan: koefisien AHSP × harga Anda × volume, dengan rekap WBS dan PPN. Pekerjaan tanpa volume dilaporkan, bukan dianggap nol.",
+    done: [
+      "HSP dari bahan + upah + alat + angkutan, dengan overhead",
+      "Angkutan dihitung dari tonase nyata × jarak × tarif",
+      "Volume per pekerjaan → jumlah; yang kosong ditandai 'belum diisi'",
+      "Rekapitulasi per WBS dan PPN di atas subtotal",
+      "Rincian tiap komponen HSP beserta sumber harganya",
+      "Peringatan harga basi ikut terbawa ke RAB",
+    ],
+    gaps: [
+      "Menyimpan RAB, versi, dan persetujuan",
+      "Ekspor Excel/PDF dan format dokumen tender",
+      "AHSP resmi bawaan + produktivitas lapangan per wilayah",
+      "Eskalasi/indeks harga dan analisa terhadap RAP",
+      "Tarik volume otomatis dari model BIM (#07/#23)",
+    ],
+    view: "rab",
   },
 ];
 

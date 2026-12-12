@@ -481,6 +481,41 @@ export const api = {
 
   standards: () => fetch(`${API}/api/standards/`).then(j<Standard[]>),
 
+  priceMasterDemo: () => fetch(`${API}/api/price/master/demo`).then(j<unknown>),
+
+  priceMasterValidate: (body: unknown) =>
+    fetch(`${API}/api/price/master/validate`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<unknown>),
+
+  priceAhspDemo: () => fetch(`${API}/api/price/ahsp/demo`).then(j<unknown>),
+
+  /**
+   * RAB dari master + AHSP CONTOH milik server.
+   *
+   * Definisi AHSP dan harga diambil dari server setiap kali, tidak disalin ke
+   * bundel JS: menyalin angka contoh ke klien berarti dua sumber kebenaran yang
+   * bisa berbeda diam-diam — persis bug yang harus dihindari pada data harga.
+   */
+  priceRabDemo: async (volumes: Record<string, number>, ppn: number) => {
+    const demo = await fetch(`${API}/api/price/ahsp/demo`).then(j<unknown>) as {
+      items: unknown[]; master: Record<string, unknown>;
+    };
+    return fetch(`${API}/api/price/rab`, {
+      method: "POST", headers: JSON_HEADERS,
+      body: JSON.stringify({
+        master: {
+          materials: demo.master.materials, wages: demo.master.wages,
+          tools: demo.master.tools, transports: demo.master.transports,
+        },
+        items: demo.items,
+        volumes,
+        wbs: Object.fromEntries((demo.items as { code: string }[]).map((it, i) => [it.code, `3.${i + 1}`])),
+        ppn_pct: ppn,
+        as_of: new Date().toISOString().slice(0, 10),
+      }),
+    }).then(j<unknown>);
+  },
+
   roadAlignment: (body: {
     points: string; radius: number; speed_kmh: number;
     e_max?: number; g1_pct?: number; g2_pct?: number;

@@ -292,3 +292,82 @@ def test_road_alignment_rejects_bad_points(port):
     status, body = _post(port, "/api/road/alignment", {
         "points": "0,0; 0,0", "radius": 300, "speed_kmh": 60})
     assert status == 400
+
+
+# ---- master data harga & RAB (#29, #30) ------------------------------------
+
+def test_price_master_demo_route(port):
+    status, body = _get(port, "/api/price/master/demo")
+    assert status == 200
+    assert body["counts"]["materials"] >= 5
+    assert body["counts"]["wages"] >= 3
+    assert body["counts"]["transports"] >= 1
+    assert body["missing_sources"] == []
+
+
+def test_price_ahsp_demo_includes_items_and_master(port):
+    """Rute demo WAJIB mengirim definisi AHSP + master.
+
+    Tanpa `items`/`master`, tombol 'hitung ulang' di layar #30 gagal dengan
+    'Cannot read properties of undefined' — bug yang sempat lolos karena
+    hanya rute GET yang diuji tanpa memeriksa bentuk responsnya.
+    """
+    status, body = _get(port, "/api/price/ahsp/demo")
+    assert status == 200
+    assert "items" in body and len(body["items"]) == 2
+    assert "master" in body and body["master"]["materials"]
+    assert body["items"][0]["components"], "komponen AHSP harus ikut dikirim"
+    assert body["rab"]["grand_total"] > 0
+
+
+def test_price_rab_route_computes_with_supplied_master(port):
+    status, body = _post(port, "/api/price/rab", {
+        "master": {
+            "materials": [{"code": "SMN", "name": "Semen", "unit": "kg",
+                           "unit_price": 1450, "source": "kontrak", "date": "2026-01-15"}],
+            "wages": [], "tools": [], "transports": [],
+        },
+        "items": [{"code": "A", "name": "Beton", "unit": "m3", "source": "AHSP", "date": "2026-01-15",
+                   "components": [{"kind": "bahan", "code": "SMN", "coefficient": 350}]}],
+        "volumes": {"A": 2}, "ppn_pct": 11, "as_of": "2026-02-01",
+    })
+    assert status == 200
+    assert body["subtotal"] == pytest.approx(2 * 350 * 1450)
+    assert body["grand_total"] == pytest.approx(body["subtotal"] * 1.11)
+    assert body["freshness"]["ok"] is True
+
+
+def test_price_rab_rejects_missing_component_price(port):
+    status, body = _post(port, "/api/price/rab", {
+        "master": {"materials": [], "wages": [], "tools": [], "transports": []},
+        "items": [{"code": "A", "name": "X", "unit": "m3", "source": "AHSP", "date": "2026-01-15",
+                   "components": [{"kind": "bahan", "code": "HANTU", "coefficient": 1}]}],
+        "volumes": {"A": 1},
+    })
+    assert status == 400
+    assert "HANTU" in body["detail"]
+
+
+def test_price_rab_route_flags_stale_prices(port):
+    status, body = _post(port, "/api/price/rab", {
+        "master": {
+            "materials": [{"code": "SMN", "name": "Semen", "unit": "kg",
+                           "unit_price": 1000, "source": "kontrak lama", "date": "2024-01-01"}],
+            "wages": [], "tools": [], "transports": [],
+        },
+        "items": [{"code": "A", "name": "X", "unit": "m3", "source": "AHSP", "date": "2026-01-15",
+                   "components": [{"kind": "bahan", "code": "SMN", "coefficient": 1}]}],
+        "volumes": {"A": 1}, "as_of": "2026-12-12", "max_age_days": 90,
+    })
+    assert status == 200
+    assert body["freshness"]["ok"] is False
+    assert body["freshness"]["stale_count"] == 1
+
+
+def test_price_master_validate_rejects_unsourced(port):
+    status, body = _post(port, "/api/price/master/validate", {
+        "materials": [{"code": "SMN", "name": "Semen", "unit": "kg",
+                       "unit_price": 1500, "source": "", "date": "2026-01-15"}],
+    })
+    assert status == 400
+    assert "sumber" in body["detail"]

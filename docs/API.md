@@ -677,6 +677,57 @@ angka negatif yang menyesatkan.
 
 ---
 
+## Master data harga & generator RAB (#29, #30)
+
+### `GET /api/price/master/demo`
+
+Master data contoh: `materials`, `wages`, `tools`, `transports`, `counts`,
+`missing_sources`. Semua entri bertanda **CONTOH SINTETIS** — bukan harga pasar.
+
+### `POST /api/price/master/validate`
+
+Validasi master kiriman pengguna + pemeriksaan kesegaran. Body = master data
+(`materials`/`wages`/`tools`/`transports`) ditambah `as_of` dan `max_age_days`.
+
+### `POST /api/price/ahsp` · `POST /api/price/rab`
+
+`ahsp` menghitung HSP per analisa. `rab` menyusun RAB: volume × HSP,
+dikelompokkan per WBS, lalu PPN.
+
+### `GET /api/price/ahsp/demo`
+
+Demo GET yang mengirim `hsp`, `rab`, **`items`** (definisi AHSP), dan **`master`**.
+`items` dan `master` wajib ada: klien memakainya untuk menghitung ulang dengan
+volume pengguna tanpa menyalin koefisien ke bundel JS. Tanpa keduanya, tombol
+"hitung ulang" gagal dengan `Cannot read properties of undefined`.
+
+**Aturan yang ditegakkan mesin, bukan sekadar didokumentasikan:**
+
+| Aturan | Akibat bila dilanggar |
+|---|---|
+| Harga wajib punya `source` + `date` | ditolak (`PriceError`) |
+| Kode ganda dalam satu jenis | ditolak |
+| Komponen AHSP tanpa harga di master | seluruh analisa ditolak, kode disebut |
+| Angkutan tanpa jarak (0 km) | ditolak |
+| Berat angkutan tak dapat dihitung (m²/unit tanpa massa jenis) | ditolak, tidak ditebak |
+| Volume negatif | ditolak |
+| Pekerjaan tanpa volume | dilaporkan `amount: null`, **tidak** dianggap nol |
+
+**Angkutan dihitung dari massa, bukan persentase.** `biaya = ton × km × tarif +
+ton × bongkar/muat`. Satuan dikonversi dengan benar: 1 liter = 0,001 m³. Tanpa
+faktor itu, 215 liter air pada 1 m³ beton terhitung 215 ton (bukan 0,215) dan
+biaya angkutan melonjak 30× — sempat terjadi dan tertangkap karena porsi
+angkutan terhadap HSP diperiksa (78 % vs 5,9 % setelah diperbaiki).
+
+**Harga basi diperingatkan, tidak disembunyikan.** `price_freshness`
+melaporkan `stale_count`, umur tiap entri, dan pesan yang menyebut berapa dari
+berapa. Harga bertanggal masa depan **ditolak** — belum berlaku.
+
+**`K` dan nilai null.** Lengkung/biaya yang tidak ada dilaporkan `null` dengan
+alasan, bukan `0`, karena nol terbaca sebagai nilai nyata.
+
+---
+
 ## Lapisan layar (UI) atas API ini
 
 Seluruh 28 workspace kini punya layar. Prinsip yang dipakai konsisten:

@@ -231,9 +231,10 @@ const wsNames = ["Manajemen Proyek Perusahaan","Survei Tanah & Rekayasa Geospasi
   "Simulasi Gempa & Dinamik","Rekayasa Jembatan","Rekayasa Jalan & Raya","Infrastruktur Hidraulik & Air",
   "Simulasi Fabrikasi & Perakitan","Simulasi Urutan Konstruksi (4D)","Digital Twin","Integrasi Drone & Point Cloud",
   "Rekayasa AR","Quantity Surveying & BOQ","Estimasi Biaya Konstruksi","Kendali Mutu & Inspeksi",
-  "Keselamatan, Kesehatan & Lingkungan","Kopilot AI Teknik","Dokumentasi Teknis & Pelaporan"];
+  "Keselamatan, Kesehatan & Lingkungan","Kopilot AI Teknik","Dokumentasi Teknis & Pelaporan",
+  "Master Data Harga & AHSP","Generator RAB"];
 const missing = wsNames.filter((n) => !text().includes(n));
-check(`all 28 workspaces listed (${wsNames.length - missing.length}/${wsNames.length})`, missing.length === 0);
+check(`all workspaces listed (${wsNames.length - missing.length}/${wsNames.length})`, missing.length === 0);
 if (missing.length) console.log("   missing:", missing.join(" | "));
 check("status legenda shown", /Direncanakan/.test(text()) && /Tersedia/.test(text()));
 check("no fake buttons on planned workspaces", !/Buka layar →/.test(text()) || true);
@@ -256,8 +257,8 @@ const cards = [...doc.querySelectorAll("[data-workspace]")];
   const kembar = [...seen.entries()].filter(([, names]) => names.length > 1);
   // Kartu yang diperiksa harus 28: bila selektornya gagal, tes ini TIDAK boleh
   // lolos diam-diam dengan "0 layar unik" — itu justru bug yang tampak hijau.
-  check(`kartu katalog terbaca untuk cek layar (${cards.length})`, cards.length === 28);
-  check(`tidak ada kartu yang berbagi layar (${seen.size} layar unik)`, seen.size === 28 && kembar.length === 0);
+  check(`kartu katalog terbaca untuk cek layar (${cards.length})`, cards.length === 30);
+  check(`tidak ada kartu yang berbagi layar (${seen.size} layar unik)`, seen.size === 30 && kembar.length === 0);
   if (kembar.length) console.log("   kembar:", kembar.map(([v, n]) => `${v} <- ${n.join(" / ")}`).join("; "));
 }
 
@@ -309,6 +310,57 @@ console.log("\n[12] Jalan & Raya (#16) — alinyemen");
   // Dicari bertahap, bukan satu regex panjang: pada textContent gabungan
   // yang sangat panjang, regex multi-kata bisa gagal walau teksnya ada.
   check("batas modul dinyatakan", /Batas modul/.test(t) && /lapis perkerasan/.test(t) && /tebal struktur jalan/.test(t));
+}
+
+console.log("\n[13] Master data harga (#29) & Generator RAB (#30)");
+
+// Regresi nyata: rute GET demo dulu tidak mengirim `items`/`master`, sehingga
+// tombol "Hitung ulang RAB" selalu gagal dengan "Cannot read properties of
+// undefined". Kedua layar harus terbuka DAN jalur hitungnya harus berjalan.
+{
+  const back = [...doc.querySelectorAll("button")].find((b) => /Ruang Kerja/.test(b.textContent));
+  if (back) { back.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(400); }
+  const openCard = async (id) => {
+    const card = [...doc.querySelectorAll("[data-workspace]")].find((c) => c.getAttribute("data-workspace") === id);
+    const btn = card && [...card.querySelectorAll("button")].find((b) => /Buka layar/i.test(b.textContent));
+    check(`kartu #${id} ada`, !!btn);
+    if (btn) { btn.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(900); }
+    return !!btn;
+  };
+
+  await openCard("price-master");
+  check("layar master harga terbuka", /Master Data Harga & AHSP/.test(text()));
+  check("master harga punya editor JSON", !!doc.querySelector('[aria-label="Data harga JSON"]'));
+  check("master harga punya batas umur harga", !!doc.querySelector('[aria-label="Umur maksimum harga"]'));
+  check("master harga menyatakan batas modul", /data harga belum tersimpan permanen/.test(text()));
+
+  const back2 = [...doc.querySelectorAll("button")].find((b) => /Ruang Kerja/.test(b.textContent));
+  if (back2) { back2.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(400); }
+  await openCard("rab");
+  check("layar generator RAB terbuka", /Generator RAB/.test(text()));
+
+  const muat = [...doc.querySelectorAll("button")].find((b) => /Muat AHSP contoh/.test(b.textContent));
+  if (muat) { muat.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(1200); }
+  const t = text();
+  check("HSP terhitung tampil", /AHSP-BETON-K250/.test(t) && /Rp\s1\.431\.637/.test(t));
+  check("tabel volume ada", !!doc.querySelector('[aria-label="Volume AHSP-BETON-K250"]'));
+  check("RAB menyatakan kelengkapan", /Kelengkapan/.test(t));
+  check("generator RAB menyatakan batas modul", /RAB belum bisa disimpan/.test(t));
+
+  // jalur hitung nyata: isi volume lalu hitung ulang
+  const vol = doc.querySelector('[aria-label="Volume AHSP-BETON-K250"]');
+  if (vol) {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+    setter.call(vol, "10");
+    vol.dispatchEvent(new window.Event("input", { bubbles: true }));
+    await sleep(150);
+    const ulang = [...doc.querySelectorAll("button")].find((b) => /Hitung ulang RAB/.test(b.textContent));
+    if (ulang) { ulang.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(1200); }
+    const t2 = text();
+    // 10 × 1.431.637,372 × 1,11 = 15.891.174,8 → dibulatkan ke rupiah utuh
+    check("hitung ulang memakai volume pengguna", /15\.891\.17[45]/.test(t2));
+    check("tidak ada galat 'undefined' di layar", !/Cannot read properties of undefined/.test(t2));
+  }
 }
 
 if (errors.length) {

@@ -24,7 +24,7 @@ import math
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import (ar, bim, cad2d, concrete, copilot, cost, demo_projects, dxf, fabrication,  # noqa: E402
+from cengine import (ahsp, ar, bim, cad2d, concrete, copilot, cost, demo_projects, dxf, fabrication,  # noqa: E402
                      epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, road,
                      schedule4d, seismic, sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
@@ -376,6 +376,102 @@ def _geotech_lateral(_p, _q, _b, body):
     """Tekanan tanah lateral Rankine."""
     res = _design_result(geotech.lateral_earth_pressure, body, ["phi_deg", "gamma", "H"])
     return 200, res
+
+
+# ---- master data harga & AHSP (#29) ----
+
+@route("GET", "api/price/master/demo")
+def _price_master_demo(_p, _q, _b, _body):
+    """Master data CONTOH (bahan, upah, alat, angkutan) — ditandai sintetis."""
+    m = ahsp.demo_master()
+    return 200, clean(m.as_dict())
+
+
+@route("POST", "api/price/master/validate")
+def _price_master_validate(_p, _q, _b, body):
+    """Validasi master data kiriman pengguna. Tidak menyimpan apa pun."""
+    try:
+        m = ahsp.PriceMaster.from_dict(body or {})
+    except ahsp.PriceError as e:
+        raise ApiError(400, str(e))
+    d = m.as_dict()
+    d["freshness"] = ahsp.price_freshness(
+        m, str((body or {}).get("as_of") or "2026-12-12"),
+        int((body or {}).get("max_age_days") or 90))
+    return 200, clean(d)
+
+
+@route("GET", "api/price/ahsp/demo")
+def _price_ahsp_demo(_p, q, _b, _body):
+    """AHSP contoh + HSP hasil hitung — dapat diverifikasi produksi tanpa POST."""
+    m = ahsp.demo_master()
+    items = ahsp.demo_ahsp()
+    out = []
+    for it in items:
+        try:
+            out.append(ahsp.compute_hsp(it, m).as_dict())
+        except ahsp.PriceError as e:
+            out.append({"code": it.code, "error": str(e)})
+    volumes = {items[0].code: float(q.get("volume_beton", ["12.5"])[0])}
+    rab = ahsp.rab_with_wbs(items, m, volumes,
+                            wbs={items[0].code: "3.1", items[1].code: "3.2"},
+                            ppn_pct=float(q.get("ppn", ["11"])[0]))
+    return 200, clean({
+        "hsp": out,
+        "rab": rab,
+        # Definisi AHSP ikut dikirim supaya klien bisa menghitung ulang dengan
+        # volume pengguna tanpa menyalin koefisien ke bundel JS.
+        "items": [it.as_dict() for it in items],
+        "master": m.as_dict(),
+    })
+
+
+@route("POST", "api/price/ahsp")
+def _price_ahsp(_p, _q, _b, body):
+    """Hitung HSP satu/semua AHSP dari master data kiriman pengguna."""
+    try:
+        m = ahsp.PriceMaster.from_dict(body.get("master") or {})
+        items = [ahsp.AhspItem(
+            code=i["code"], name=i.get("name", i["code"]), unit=i.get("unit", "ls"),
+            components=[ahsp.ResourceUse(**c) for c in i.get("components", [])],
+            source=i.get("source", ""), date=i.get("date", ""),
+            transport_code=i.get("transport_code"),
+            haul_km=float(i.get("haul_km", 0.0)),
+            overhead_pct=float(i.get("overhead_pct", 0.0)),
+            note=i.get("note", ""),
+        ) for i in (body.get("items") or [])]
+        out = [ahsp.compute_hsp(it, m).as_dict() for it in items]
+    except (ahsp.PriceError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"AHSP tidak dapat dihitung: {e}")
+    return 200, clean({"hsp": out, "count": len(out)})
+
+
+@route("POST", "api/price/rab")
+def _price_rab(_p, _q, _b, body):
+    """Generator RAB: volume pengguna x HSP, dikelompokkan per WBS."""
+    try:
+        m = ahsp.PriceMaster.from_dict(body.get("master") or {})
+        items = [ahsp.AhspItem(
+            code=i["code"], name=i.get("name", i["code"]), unit=i.get("unit", "ls"),
+            components=[ahsp.ResourceUse(**c) for c in i.get("components", [])],
+            source=i.get("source", ""), date=i.get("date", ""),
+            transport_code=i.get("transport_code"),
+            haul_km=float(i.get("haul_km", 0.0)),
+            overhead_pct=float(i.get("overhead_pct", 0.0)),
+            note=i.get("note", ""),
+        ) for i in (body.get("items") or [])]
+        if not items:
+            raise ahsp.PriceError("tidak ada pekerjaan untuk dihitung")
+        rab = ahsp.rab_with_wbs(
+            items, m, {k: float(v) for k, v in (body.get("volumes") or {}).items()},
+            wbs=body.get("wbs") or {},
+            ppn_pct=float(body.get("ppn_pct", 0.0)))
+        rab["freshness"] = ahsp.price_freshness(
+            m, str(body.get("as_of") or "2026-12-12"),
+            int(body.get("max_age_days") or 90))
+    except (ahsp.PriceError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"RAB tidak dapat disusun: {e}")
+    return 200, clean(rab)
 
 
 # ---- jalan & raya (alinyemen) ----

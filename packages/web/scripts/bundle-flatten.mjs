@@ -70,6 +70,10 @@ export function flattenChunk(source, scope) {
   out = out.replace(/import\s*\(\s*([A-Za-z0-9_$]+)\s*\)/g, (_, mod) => `Promise.resolve(${mod})`);
 
   const returns = assigned.length ? `{${assigned.join(", ")}}` : "{}";
+  // WAJIB `var`, bukan `const`/`let`: entry chunk Vite juga memakai `var`
+  // setara (IIFE di level atas), tetapi chunk LAZY memakai `var` untuk
+  // mengekspor dirinya. Bila pembungkus di sini `const`, chunk yang di-emit
+  // belakangan tidak dapat melihat modul sebelumnya di satu scope eval.
   return `var ${scope} = (function () {\n${out}\nreturn ${returns};\n})();\n`;
 }
 
@@ -81,11 +85,19 @@ export function flattenChunk(source, scope) {
 export function orderChunks(files, readFile) {
   const sources = new Map(files.map((f) => [f, readFile(f)]));
   const deps = new Map();
+  const runtimeOnly = new Set();
   for (const [file, src] of sources) {
     const found = new Set();
     for (const m of src.matchAll(/from\s*["']\.\/([^"']+)["']/g)) found.add(m[1]);
-    for (const m of src.matchAll(/import\s*\(\s*["']\.\/([^"']+)["']\s*\)/g)) found.add(m[1]);
-    deps.set(file, [...found].filter((d) => sources.has(d)));
+    // Impor DINAMIS sengaja TIDAK dihitung sebagai dependensi urutan.
+    // `import("./X")` berarti X dimuat SAAT DIBUTUHKAN, bukan sebelum modul
+    // ini. Menjadikannya prasyarat membuat chunk lazy dievaluasi lebih dulu
+    // dan gagal karena entry belum ada — kegagalan yang hanya muncul di
+    // bundel uji, tidak di produksi.
+    for (const m of src.matchAll(/import\s*\(\s*["']\.\/([^"']+)["']\s*\)/g)) {
+      runtimeOnly.add(m[1]);
+    }
+    deps.set(file, [...found].filter((d) => sources.has(d) && !runtimeOnly.has(d)));
   }
 
   const ordered = [];

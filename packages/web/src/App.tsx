@@ -17,6 +17,10 @@ import FrameViewport2D from "./components/FrameViewport2D";
 // three.js is ~880 kB and is only needed when the 3D massing view is opened.
 // Loading it lazily keeps it off the critical path for every other screen.
 const MassingViewport3D = lazy(() => import("./components/MassingViewport3D"));
+// Layar biaya baru dimuat saat dibuka: keduanya berat (tabel + editor JSON)
+// dan tidak dipakai pada tampilan awal. Entry chunk dijaga di bawah 400 kB.
+const PriceMasterWorkspace = lazy(() => import("./components/PriceMasterWorkspace"));
+const RabGeneratorWorkspace = lazy(() => import("./components/RabGeneratorWorkspace"));
 import TerrainWorkspace from "./components/TerrainWorkspace";
 import BimImportWorkspace from "./components/BimImportWorkspace";
 import CadExportWorkspace from "./components/CadExportWorkspace";
@@ -523,6 +527,16 @@ export default function App() {
             {view === "cost" && <CostWorkspace log={log} />}
             {view === "boq" && <BoqWorkspace log={log} />}
             {view === "estimation" && <EstimationWorkspace log={log} />}
+            {view === "price-master" && (
+              <Suspense fallback={<div className="empty" style={{ paddingTop: 80 }}>Memuat master data harga…</div>}>
+                <PriceMasterWorkspace log={log} />
+              </Suspense>
+            )}
+            {view === "rab" && (
+              <Suspense fallback={<div className="empty" style={{ paddingTop: 80 }}>Memuat generator RAB…</div>}>
+                <RabGeneratorWorkspace log={log} />
+              </Suspense>
+            )}
             {view === "twin" && <TwinWorkspace log={log} />}
             {view === "quality" && <QualityWorkspace log={log} />}
             {view === "hse" && <HseWorkspace log={log} />}
