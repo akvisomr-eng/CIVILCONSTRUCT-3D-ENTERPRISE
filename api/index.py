@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_li
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import concrete, demo_projects, geotech, hydraulics, rbac, sections, standards, steel, terrain  # noqa: E402
+from cengine import bim, concrete, demo_projects, geotech, hydraulics, rbac, sections, standards, steel, terrain  # noqa: E402
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -369,6 +369,54 @@ def _hyd_detention(_p, _q, _b, body):
 def _hyd_tc(_p, _q, _b, body):
     """Waktu konsentrasi Kirpich (jam)."""
     return 200, _design_result(hydraulics.time_of_concentration_kirpich, body, ["length_km", "slope"])
+
+
+# ---- BIM: entitas, jadwal, denah, clash, IFC ----
+@route("GET", "api/bim/demo")
+def _bim_demo(_p, _q, _b, _body):
+    """Model bangunan demonstrasi (SINTETIS) dengan entitas ber-atribut."""
+    return 200, clean(bim.demo_house().as_dict())
+
+
+@route("GET", "api/bim/demo/takeoff")
+def _bim_takeoff(_p, _q, _b, _body):
+    """Jadwal material dari model demonstrasi."""
+    return 200, clean(bim.quantity_takeoff(bim.demo_house()))
+
+
+@route("GET", "api/bim/demo/plan")
+def _bim_plan(_p, q, _b, _body):
+    """Denah per level. Parameter: level, cut_height."""
+    level = (q.get("level", ["Lantai 1"])[0])
+    cut = float(q.get("cut_height", ["1000"])[0])
+    try:
+        return 200, clean(bim.storey_plan(bim.demo_house(), level, cut_height=cut))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+
+
+@route("GET", "api/bim/demo/section")
+def _bim_section(_p, q, _b, _body):
+    """Potongan vertikal. Parameter: axis (x|y), position."""
+    axis = q.get("axis", ["x"])[0]
+    pos = float(q.get("position", ["0"])[0])
+    try:
+        return 200, clean(bim.section(bim.demo_house(), axis=axis, position=pos))
+    except ValueError as e:
+        raise ApiError(400, str(e))
+
+
+@route("GET", "api/bim/demo/clash")
+def _bim_clash(_p, q, _b, _body):
+    """Deteksi benturan. Parameter: tolerance (mm)."""
+    tol = float(q.get("tolerance", ["20"])[0])
+    return 200, clean(bim.clash_report(bim.demo_house(), tolerance=tol))
+
+
+@route("GET", "api/bim/demo/ifc")
+def _bim_ifc(_p, _q, _b, _body):
+    """Pemetaan entitas ke kelas IFC4 (bukan berkas .ifc)."""
+    return 200, clean(bim.to_ifc(bim.demo_house()))
 
 
 # ---- manajemen proyek perusahaan (EPM) ----
