@@ -499,10 +499,24 @@ export const WORKSPACES: Workspace[] = [
     name: "Rekayasa AR",
     nameEn: "AR Engineering",
     group: "Digital",
-    status: "direncanakan",
-    summary: "Belum diimplementasikan. Tidak ada aplikasi AR maupun penyesuaian koordinat lapangan.",
-    done: [],
-    gaps: ["Penempatan model & kalibrasi skala", "Overlay di lapangan", "Verifikasi konstruksi"],
+    status: "sebagian",
+    summary:
+      "Georeferensi lapangan berjalan: registrasi bidang dari titik kontrol, konversi dua arah, dan daftar penandaan. Render kamera AR tidak ada — tidak ada tombol palsu.",
+    done: [
+      "Registrasi homografi dari ≥4 titik kontrol (4 titik eksak, >4 kuasa-sedikit-kuadrat)",
+      "Residu per titik + RMS, sehingga mutu registrasi terukur bukan diasumsikan",
+      "Konversi dua arah lokal ↔ global",
+      "Daftar penandaan: koordinat global, jarak & azimut dari alat ukur",
+      "Cek penempatan terukur vs rencana dengan toleransi",
+      "Penolakan titik kontrol segaris/berimpit dan nama ganda",
+    ],
+    gaps: [
+      "Render kamera & pelacakan visual (butuh runtime AR di perangkat)",
+      "Overlay model 3D di lapangan dan kalibrasi skala visual",
+      "Deteksi penanda/marker otomatis",
+      "Penyesuaian elevasi (registrasi kini bidang 2D plan)",
+      "Impor langsung koordinat dari total station/GNSS",
+    ],
   },
   {
     no: 23,

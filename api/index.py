@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "_li
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import (bim, cad2d, concrete, copilot, cost, demo_projects, fabrication,  # noqa: E402
+from cengine import (ar, bim, cad2d, concrete, copilot, cost, demo_projects, fabrication,  # noqa: E402
                      geotech, hydraulics, pointcloud, quality, rbac, schedule4d,
                      sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
@@ -900,6 +900,110 @@ def _copilot_review(_p, _q, _b, body):
         result, drift_limit=float(limit) if limit is not None else None)
     return 200, clean({"check": check, "review": review,
                        "rule": "Kopilot hanya menyarankan; tidak pernah menyatakan struktur aman."})
+
+
+# ---- rekayasa AR: registrasi & penempatan lapangan (#22) ----
+@route("GET", "api/ar/demo/registration")
+def _ar_demo(_p, _q, _b, _body):
+    """Registrasi CONTOH SINTETIS: denah 8000x6000 mm -> lapangan."""
+    return 200, clean(ar.register_plane(ar.demo_control_points()))
+
+
+@route("POST", "api/ar/register")
+def _ar_register(_p, _q, _b, body):
+    """Hitung homografi lokal -> global dari titik kontrol pengguna.
+
+    Body: {"control_points":[{"name","local":[x,y],"global":[E,N]}],...}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    cps = body.get("control_points")
+    if not isinstance(cps, list) or not cps:
+        raise ApiError(400, "Field 'control_points' wajib berupa daftar tidak kosong")
+    try:
+        points = [ar.ControlPoint(
+            name=str(c["name"]),
+            local=tuple(float(v) for v in c["local"]),
+            global_=tuple(float(v) for v in c["global"])) for c in cps]
+        return 200, clean(ar.register_plane(points))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/ar/to-global")
+def _ar_to_global(_p, _q, _b, body):
+    """Konversi titik lokal -> global. Body: {"registration":{...},"points":[[x,y],...]}."""
+    if not body or not isinstance(body.get("registration"), dict):
+        raise ApiError(400, "Field 'registration' wajib berupa objek registrasi")
+    pts = body.get("points")
+    if not isinstance(pts, list) or not pts:
+        raise ApiError(400, "Field 'points' wajib berupa daftar tidak kosong")
+    try:
+        return 200, clean({"points": ar.to_global(
+            body["registration"], [tuple(float(v) for v in p) for p in pts])})
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/ar/to-local")
+def _ar_to_local(_p, _q, _b, body):
+    """Konversi titik global -> lokal (invers homografi)."""
+    if not body or not isinstance(body.get("registration"), dict):
+        raise ApiError(400, "Field 'registration' wajib berupa objek registrasi")
+    pts = body.get("points")
+    if not isinstance(pts, list) or not pts:
+        raise ApiError(400, "Field 'points' wajib berupa daftar tidak kosong")
+    try:
+        return 200, clean({"points": ar.to_local(
+            body["registration"], [tuple(float(v) for v in p) for p in pts])})
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/ar/stakeout")
+def _ar_stakeout(_p, _q, _b, body):
+    """Daftar titik untuk ditandai, opsional jarak & azimut dari alat.
+
+    Body: {"registration":{...},"points":[{"label","local":[x,y]}],
+           "station":[E,N]}
+    """
+    if not body or not isinstance(body.get("registration"), dict):
+        raise ApiError(400, "Field 'registration' wajib berupa objek registrasi")
+    pts = body.get("points")
+    if not isinstance(pts, list) or not pts:
+        raise ApiError(400, "Field 'points' wajib berupa daftar tidak kosong")
+    station = body.get("station")
+    try:
+        fp = [ar.FieldPoint(label=str(p["label"]),
+                            local=tuple(float(v) for v in p["local"])) for p in pts]
+        st = tuple(float(v) for v in station) if isinstance(station, list) else None
+        return 200, clean(ar.stakeout(body["registration"], fp, station=st))
+    except KeyError as e:
+        raise ApiError(400, f"Field wajib belum ada: {e.args[0]}")
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
+
+
+@route("POST", "api/ar/check")
+def _ar_check(_p, _q, _b, body):
+    """Cek penempatan terukur terhadap rencana.
+
+    Body: {"planned":{...hasil stakeout...},"measured":[[E,N],...],
+           "tolerance_m":0.02}
+    """
+    if not body or not isinstance(body.get("planned"), dict):
+        raise ApiError(400, "Field 'planned' wajib berupa objek hasil stakeout")
+    measured = body.get("measured")
+    if not isinstance(measured, list) or not measured:
+        raise ApiError(400, "Field 'measured' wajib berupa daftar tidak kosong")
+    try:
+        return 200, clean(ar.check_stakeout(
+            body["planned"], [tuple(float(v) for v in m) for m in measured],
+            tolerance_m=float(body.get("tolerance_m", 0.02))))
+    except (TypeError, ValueError) as e:
+        raise ApiError(400, str(e))
 
 
 # ---- manajemen proyek perusahaan (EPM) ----

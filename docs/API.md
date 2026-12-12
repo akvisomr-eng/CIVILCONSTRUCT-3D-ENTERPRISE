@@ -483,3 +483,62 @@ Kode temuan utama:
 > `converged` dengan perpindahan ~3.2×10¹¹ m. Kini `solve_static` menandai
 > `singular-matrix` bila tidak ada DOF tertahan atau `cond(Kff) > 1e12`, dengan
 > catatan `MODEL TIDAK STABIL` pada `notes`.
+
+---
+
+## Rekayasa AR — registrasi & penempatan (#22)
+
+Modul **tidak** merender kamera dan **tidak** menjalankan pelacakan visual.
+Yang dikerjakan adalah georeferensi: memetakan koordinat denah (lokal) ke
+koordinat lapangan (global E, N) lewat homografi dari titik kontrol.
+
+| Titik kontrol | Solusi |
+|---|---|
+| 4 | eksak (residu ~0 bila data bersih) |
+| > 4 | kuasa-sedikit-kuadrat |
+
+Titik yang **segaris atau berimpit ditolak `400`** — homografinya tidak unik.
+
+### `GET /api/ar/demo/registration`
+Registrasi contoh sintetis: denah 8000×6000 mm → lapangan skala 1:1.
+
+### `POST /api/ar/register`
+```json
+{
+  "control_points": [
+    { "name": "CP-1", "local": [0, 0],       "global": [100.0, 200.0] },
+    { "name": "CP-2", "local": [8000, 0],    "global": [108.0, 200.0] },
+    { "name": "CP-3", "local": [8000, 6000], "global": [108.0, 206.0] },
+    { "name": "CP-4", "local": [0, 6000],    "global": [100.0, 206.0] }
+  ]
+}
+```
+Mengembalikan `matrix` (3×3), `residual_rms_m`, `residual_max_m`,
+`worst_point`, `scale_m_per_unit`, dan `exact`.
+
+### `POST /api/ar/to-global` · `POST /api/ar/to-local`
+```json
+{ "registration": { ... }, "points": [[4000, 3000]] }
+```
+
+### `POST /api/ar/stakeout`
+```json
+{
+  "registration": { ... },
+  "points": [ { "label": "K2", "local": [4000, 0] } ],
+  "station": [100.0, 200.0]
+}
+```
+`station` opsional (posisi alat ukur). Bila diisi, tiap titik mendapat
+`distance_m` dan `azimuth_deg` — azimut dari **utara, searah jarum jam**
+(konvensi survei).
+
+### `POST /api/ar/check`
+```json
+{ "planned": { ...hasil stakeout... },
+  "measured": [[104.0, 200.0], [104.0, 203.05]],
+  "tolerance_m": 0.02 }
+```
+
+> **Aturan produk:** `all_within: true` berarti **cocok dengan toleransi**,
+> bukan pernyataan aman. Keputusan tetap pada surveyor/pengawas.
