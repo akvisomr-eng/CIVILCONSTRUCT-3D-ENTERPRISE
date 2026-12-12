@@ -1,0 +1,244 @@
+/**
+ * Typed API client + shared domain types for the workstation.
+ *
+ * All numbers shown in the UI originate from these endpoints - nothing is
+ * invented client-side. Types mirror the FastAPI schema in packages/api.
+ */
+
+export const API = ""; // same-origin: dev server proxies /api to the FastAPI service
+
+// ---------- structural ----------
+export interface Node {
+  id: string;
+  x: number; y: number; z: number;
+  restraint: boolean[];
+  prescribed?: Record<string, number>;
+  metadata?: Record<string, unknown>;
+}
+
+export type MemberType = "frame2d" | "truss2d" | "frame3d" | "truss3d";
+
+export interface Member {
+  id: string;
+  ni: string;
+  nj: string;
+  material_id: string;
+  section_id: string;
+  type: MemberType;
+  metadata?: Record<string, unknown>;
+}
+
+export interface Material {
+  id: string;
+  name: string;
+  E: number;
+  nu: number;
+  G?: number | null;
+  rho: number;
+  fy?: number | null;
+  fu?: number | null;
+  kind: string;
+}
+
+export interface Section {
+  id: string;
+  name: string;
+  A: number;
+  Iz: number;
+  Iy?: number;
+  J?: number;
+  rz?: number;
+  ry?: number;
+  weight_per_m?: number;
+  source?: string;
+  verified?: boolean;
+}
+
+export interface NodalLoad {
+  node_id: string;
+  fx?: number; fy?: number; fz?: number;
+  mx?: number; my?: number; mz?: number;
+  case: string;
+}
+
+export type MemberLoad =
+  | { member_id: string; type: "UDL"; w: number; case: string; direction?: string }
+  | { member_id: string; type: "POINT"; p: number; a: number; case: string; direction?: string };
+
+export interface StructuralModel {
+  id: string;
+  name: string;
+  dimension: "2D" | "3D";
+  units: Record<string, string>;
+  notes?: string;
+  nodes: Node[];
+  members: Member[];
+  materials: Material[];
+  sections: Section[];
+  nodal_loads: NodalLoad[];
+  member_loads: MemberLoad[];
+}
+
+export interface MemberForce {
+  axial_i: number; shear_y_i: number; moment_z_i: number;
+  axial_j: number; shear_y_j: number; moment_z_j: number;
+  shear_z_i?: number; torsion_i?: number; moment_y_i?: number;
+  shear_z_j?: number; torsion_j?: number; moment_y_j?: number;
+  length: number;
+}
+
+export interface AnalysisResult {
+  method: string;
+  dimension: string;
+  solver_status: string;
+  dof_count: number;
+  displacements: Record<string, number[]>;
+  reactions: Record<string, number[]>;
+  member_forces: Record<string, MemberForce>;
+  max_displacement: number;
+  notes: string;
+  frequencies_hz: number[];
+  mode_shapes: Record<string, number[]>;
+  metadata?: Record<string, unknown>;
+}
+
+export interface DemoResult extends AnalysisResult {
+  model: StructuralModel;
+  meta: DemoMeta;
+  traceability?: Traceability;
+}
+
+export interface Traceability {
+  method: string;
+  dimension: string;
+  solver_status: string;
+  warning: string | null;
+  note: string;
+}
+
+export interface DemoMeta {
+  id: string;
+  title: string;
+  domain: string;
+  runnable: boolean;
+  dimension: string;
+  synthetic: boolean;
+}
+
+// ---------- terrain / geotech ----------
+export interface TerrainStats { min: number; max: number; mean: number; range: number }
+export interface Earthwork { cut: number; fill: number; net: number; cell_area: number }
+
+export interface RoadEarthworkDemo {
+  type: "road_earthwork";
+  synthetic: true;
+  existing_stats: TerrainStats;
+  design_stats: TerrainStats;
+  earthwork: Earthwork;
+  status: string;
+  notes: string;
+}
+
+export interface RetainingWallDemo {
+  type: "retaining_wall";
+  synthetic: true;
+  H: number; gamma: number; phi_deg: number; beta_deg: number;
+  Ka_horizontal: number; Pa_per_m_horizontal: number;
+  Ka_sloped: number; Pa_per_m_sloped: number;
+  status: string;
+  notes: string;
+}
+
+// ---------- sections ----------
+export interface SteelSection {
+  name: string; shape: string;
+  A_mm2: number; Iz_mm4: number; Iy_mm4: number; J_mm4: number;
+  Sz_mm3: number; Sy_mm3: number; rz_mm: number; ry_mm: number;
+  weight_kg_m: number; verified: boolean; note: string;
+}
+
+// ---------- standards ----------
+export interface Standard {
+  code: string; title: string; edition: string; effective_date: string;
+  domain: string; modules: string[]; reference_clauses: string;
+  validation_status: string; notes: string;
+}
+
+// ---------- benchmarks ----------
+export interface BenchmarkItem {
+  name: string; passed: boolean; computed: number; expected: number;
+  rel_error: number; tolerance: number; detail: string;
+}
+export interface BenchmarkReport {
+  all_passed: boolean;
+  count: number;
+  passed: number;
+  results: BenchmarkItem[];
+}
+
+// ---------- projects ----------
+export interface ProjectSummary {
+  id: string; name: string; owner: string; dimension: string;
+  version: number; created_at?: string; updated_at?: string;
+}
+export interface ProjectFull extends ProjectSummary {
+  data: Record<string, unknown>;
+}
+
+// ---------- helpers ----------
+async function j<T>(res: Response): Promise<T> {
+  if (!res.ok) {
+    const body = await res.text();
+    // FastAPI redirects POST /api/projects -> /api/projects/ with a 307. Follow it
+    // explicitly for non-GET verbs so the client is robust either way.
+    let msg = body;
+    try { msg = (JSON.parse(body).detail ?? body); } catch { /* keep raw */ }
+    throw new Error(`${res.status} ${msg}`);
+  }
+  return (await res.json()) as T;
+}
+
+const JSON_HEADERS = { "Content-Type": "application/json" };
+
+export const api = {
+  health: () => fetch(`${API}/api/health`).then(j<{ status: string }>),
+
+  benchmarks: () => fetch(`${API}/api/benchmark/`).then(j<BenchmarkReport>),
+
+  demos: () => fetch(`${API}/api/demo/`).then(j<DemoMeta[]>),
+  demo: (id: string) => fetch(`${API}/api/demo/${id}`).then(j<StructuralModel | RoadEarthworkDemo | RetainingWallDemo>),
+  analyzeDemo: (id: string) =>
+    fetch(`${API}/api/demo/${id}/analyze`, { method: "POST" }).then(j<DemoResult>),
+
+  analyze: (model: StructuralModel, opts: { modal?: boolean; num_modes?: number; include_self_weight?: boolean } = {}) =>
+    fetch(`${API}/api/analysis/run`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({
+        model,
+        modal: opts.modal ?? false,
+        num_modes: opts.num_modes ?? 4,
+        include_self_weight: opts.include_self_weight ?? false,
+      }),
+    }).then(j<AnalysisResult>),
+
+  sections: () => fetch(`${API}/api/sections/library`).then(j<SteelSection[]>),
+  computeSection: (payload: Record<string, unknown>) =>
+    fetch(`${API}/api/sections/compute`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(payload) }).then(j<SteelSection>),
+
+  standards: () => fetch(`${API}/api/standards/`).then(j<Standard[]>),
+
+  earthwork: (existing: unknown, design: unknown) =>
+    fetch(`${API}/api/terrain/earthwork`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify({ existing, design }) })
+      .then(j<{ earthwork: Earthwork; existing_stats: TerrainStats; design_stats: TerrainStats; note: string }>),
+
+  projects: () => fetch(`${API}/api/projects/`).then(j<ProjectSummary[]>),
+  project: (id: string) => fetch(`${API}/api/projects/${id}`).then(j<ProjectFull>),
+  createProject: (body: { name: string; dimension: string; data: Record<string, unknown>; owner?: string }) =>
+    fetch(`${API}/api/projects/`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }).then(j<ProjectSummary>),
+  updateProject: (id: string, body: { name?: string; data: Record<string, unknown> }) =>
+    fetch(`${API}/api/projects/${id}`, { method: "PUT", headers: JSON_HEADERS, body: JSON.stringify(body) }).then(j<ProjectSummary>),
+  saveVersion: (id: string, body: { name: string; dimension: string; data: Record<string, unknown> }) =>
+    fetch(`${API}/api/projects/${id}/version`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }).then(j<ProjectSummary>),
+  deleteProject: (id: string) => fetch(`${API}/api/projects/${id}`, { method: "DELETE" }).then(j<{ deleted: string }>),
+};
