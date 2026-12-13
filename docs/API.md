@@ -740,8 +740,48 @@ Empat rute, semuanya `POST` dengan body JSON berisi teks berkas:
 | `/api/design/dxf/rab` | BOQ × AHSP × **master harga pengguna** |
 
 Body: `{"dxf": "<teks DXF ASCII>", "wall_thickness_mm": 150,
-"wall_height_mm": 3000, "units": "mm"|null, "slab_thickness_m": 0.12}`.
+"wall_height_mm": 3000, "units": "mm"|null, "slab_thickness_m": 0.12,
+"roof_pitch_deg": 30, "roof_overhang_mm": 600, "roof_kind": "gable"|"flat",
+"space_names": ["Gudang"]}`.
 Untuk `rab` tambah `master`, `items`, `overhead_pct`, `ppn_pct`, `mapping`.
+
+### DWG — fungsi terpisah
+
+DWG biner dibaca oleh pustaka `ezdwg` (R13–R2018). Pustaka itu berisi wheel
+biner besar, sehingga **tidak** diimpor `api/index.py`: ia hidup di fungsi
+serverless sendiri, `api/dwg.py`, agar rute lain tidak menanggung waktu
+muatnya.
+
+| Rute | Isi |
+|---|---|
+| `/api/design/dwg/status` | kesiapan pembaca (`available`, `reader`) |
+| `/api/design/dwg/analyse` | sama dengan DXF: satuan, ruang, dinding, bukaan, BOQ |
+| `/api/design/dwg/model3d` | dinding + pelat untuk viewport 3D |
+| `/api/design/dwg/boq` | kuantitas saja |
+| `/api/design/dwg/rab` | BOQ × AHSP × master harga pengguna |
+
+Body: `{"content_base64": "..."}` untuk berkas kecil, atau `{"path": "..."}`
+untuk berkas yang sudah diunggah lewat `POST /api/design/upload` (Storage,
+bucket privat `desain`, tautan bertanda tangan 600 detik). Parameter
+perhitungan sama persis dengan rute DXF — **hasilnya harus identik**, dan itu
+dibuktikan tes: DXF dan DWG dengan denah yang sama memberi 9,9 m³ bruto →
+9,6165 m³ bersih, atap 51,5458 m², besi 416,779 kg, tangga 18 riser.
+
+Satuan DWG diambil dari `INSUNITS` header. `INSUNITS = 0` → **400** yang
+membawa `hint` berisi usulan satuan:
+
+```json
+{"detail": "DWG tidak dapat dibaca: satuan gambar tidak dinyatakan …",
+ "hint": {"usulan": "mm",
+          "kandidat": [{"satuan": "mm", "bentang_m": 8.0},
+                        {"satuan": "cm", "bentang_m": 80.0}],
+          "alasan": "beberapa satuan menghasilkan bentang wajar …",
+          "yakin": false}}
+```
+
+Usulan itu **tidak** diterapkan otomatis. Denah 8 m terbaca 8000 dalam
+milimeter dan 8 dalam meter; keduanya sah, jadi pengguna yang memilih lewat
+`units`.
 
 ### Yang dibaca
 
@@ -769,17 +809,72 @@ bawaan; berkas meter yang dibaca sebagai milimeter menghasilkan luas
 * Rantai yang tidak menutup dilaporkan di `open_chains` **beserta besar
   celahnya** — bukti garis putus, bukan bukti ruang tidak ada.
 * Nama ruang hanya dari teks di dalamnya. Tanpa teks: `RUANG-01` dan
-  `named=false`. Menamai "Kamar Tidur" dari luas adalah karangan.
+  `named=false`, dengan posisi lengkap di `stats.unnamed_spaces`
+  (`area_m2`, `centroid_m`) agar dapat ditunjuk di layar. Pengguna boleh
+  menamainya lewat `space_names` — nama dari gambar tidak pernah ditimpa.
 * Ketebalan dinding dari `wall_thickness_mm` atau teks seperti
   `DINDING 150`/`200` di dekat garis. Tanpa ketebalan: dinding **tidak
   menghasilkan volume** dan muncul di `walls_without_thickness` dengan
   panjangnya. `thickness_hint_mm` menawarkan nilai yang terbaca agar pengguna
   dapat menerapkannya.
 
+### Bukaan pintu/jendela
+
+Blok yang jenisnya dikenali dari namanya (`PINTU`, `DOOR`, `JENDELA`,
+`WINDOW`) **diukur dari geometrinya**, bukan dari namanya: blok bernama
+`PINTU-600` yang geometrinya 900 mm menghasilkan lebar 900 mm. Lebar = rentang
+X lokal blok, tinggi = rentang Y.
+
+Bukaan dipotong dari luas dinding **hanya bila**:
+
+* geometri bloknya terukur, dan
+* titik sisipnya menempel pada dinding (jarak ≤ 400 mm), dan
+* lebarnya tidak melebihi panjang dinding itu.
+
+Selain itu bukaan masuk `openings_unplaced` beserta alasannya, dan luas
+dinding **tidak** dikurangi. Memotong dengan ukuran karangan membuat volume
+lebih kecil dari kenyataan — dan volume yang kurang langsung tampak "hemat"
+di RAB. `boq` memuat `wall_volume_gross_m3`, `wall_volume_m3`,
+`opening_area_m2`, `openings_counted`, dan `openings_uncounted` agar
+selisihnya dapat diperiksa.
+
+### Atap
+
+Hanya dihitung bila `roof_pitch_deg` dikirim (0–80°) **dan** ada ruang
+terbaca. Tapak diambil dari kotak pembatas gabungan ruang, lalu luas miring
+memakai `bim.Roof` (pelana/datar, termasuk overhang). Tanpa ruang: tidak ada
+atap — mengarang atap di denah kosong berarti menambah luas genteng yang
+tidak pernah diminta.
+
+Batas: atap mengikuti **kotak pembatas**, jadi denah berbentuk L/U belum
+diikuti konturnya.
+
+### Tangga
+
+Dibaca dari teks yang menyebut jumlah riser (`TANGGA 18R`, `18 RISER`).
+Tinggi riser = tinggi lantai ÷ jumlah riser; tanjakan = panjang datar ÷
+(riser − 1). Status `comfortable` dihitung terhadap rentang 150–190 mm
+(riser) dan 250–320 mm (tanjakan). Tangga yang hanya digambar sebagai garis
+tanpa teks **tidak** dikenali, dan jumlah riser tidak pernah ditebak dari
+tinggi lantai.
+
+### Pembesian
+
+Dibaca dari notasi gambar (`D13-150`, `Ø10 @200`, `TULANGAN D10-200`).
+Massa besi memakai rumus baja 7850 kg/m³: **massa/m = 7850·π·d²/4**
+(D10 = 0,617 kg/m; D13 = 1,042 kg/m). Berat pelat = luas × (massa/m ÷ jarak)
+× jumlah arah. **Lewatan tidak dihitung** (`lap_factor` = 0), dinyatakan
+terbuka di `formula`; menambahkannya tanpa detail sambungan akan membuat
+berat terlihat lebih lengkap daripada kenyataannya.
+
+Batas: tulangan balok/kolom, bekisting, dan rusuk tangga tidak diambil karena
+denah tidak memuatnya.
+
 ### RAB
 
 `rab_from_import` menghitung kuantitas BOQ → volume AHSP → HSP → overhead →
-PPN. Pemetaan default memakai kata kunci (`BETON`, `DINDING`, `PLESTER`);
+PPN. Pemetaan default memakai kata kunci (`BETON`, `DINDING`, `PLESTER`, `ATAP`,
+`TANGGA`, `BESI`);
 `mapping` eksplisit (`{"BOQ-LANTAI": "AHSP-BESI"}`) menang atas kata kunci.
 Pekerjaan tanpa padanan **dilewati** dan dilaporkan di `unmapped` — menambah
 baris tanpa AHSP berarti mengarang harga.
@@ -792,12 +887,26 @@ Dari DXF 5×4 m (mm), tebal dinding 150 mm: luas **20,0 m²** → beton
 20 × 0,12 = **2,4 m³** → HSP 1.431.637,372 × 2,4 × 1,10 (overhead) × 1,11
 (PPN) = **Rp 4.195.270,15**, cocok dengan hitungan manual.
 
+### Bukti bukaan
+
+Dinding keliling 5×4 m, tebal 150 mm, tinggi 3,0 m, satu pintu 900×2100:
+
+```
+bruto : 18 m × 3,0 m × 0,15 m           = 8,1000 m³
+pintu : 0,9 × 2,1 = 1,89 m² × 0,15 m    = 0,2835 m³
+bersih:                                   7,8165 m³   ← cocok hitungan manual
+```
+
 ### Yang belum
 
-`.dwg` (biner, tertutup) ditolak dengan pesan yang menyebut jalan keluarnya
-(simpan ulang sebagai DXF ASCII). Bukaan pintu/jendela dikenali sebagai blok
-tetapi belum dipotong dari luas dinding karena konvensi lapisannya tidak
-standar. Atap, tangga, dan pembesian belum diambil dari gambar.
+* DXF **biner** dan DWG di luar R13–R2018 tetap ditolak dengan pesan.
+* Blok bukaan tanpa geometri terukur, atau yang tidak menempel dinding, tidak
+  memotong apa pun — dilaporkan di `openings_unplaced`.
+* Atap dari kotak pembatas: bentuk L/U dan pelana bersusun belum diikuti.
+* Tangga hanya dari teks jumlah riser; tangga bergambar garis belum dikenali.
+* Tulangan balok/kolom, bekisting, lewatan besi, dan rusuk tangga belum.
+* Pelat masih memakai tebal dari `slab_thickness_m` (dikirim pengguna), bukan
+  dari gambar.
 
 ---
 

@@ -423,10 +423,39 @@ export interface DesignBoqLine {
 export interface DesignBoq {
   wall_length_m: number; wall_volume_m3: number; slab_area_m2: number;
   wall_height_m: number; lines: DesignBoqLine[];
+  /** Volume dinding sebelum bukaan dipotong (untuk menunjukkan selisihnya). */
+  wall_volume_gross_m3?: number;
+  opening_area_m2?: number;
+  openings_counted?: number;
+  openings_uncounted?: number;
   skipped_walls: { reason?: string; length_mm?: number; layer?: string }[];
   space_count: number; rule: string;
 }
 
+export interface DwgStatus {
+  ok: boolean; available: boolean; reader: string; detail?: string;
+}
+
+export interface DesignOpening {
+  wall_index: number; kind: "door" | "window"; block: string;
+  offset_mm: number; width_mm: number; height_mm: number;
+  distance_to_wall_mm: number;
+}
+export interface DesignRoof {
+  width_mm: number; length_mm: number; pitch_deg: number;
+  overhang_mm: number; kind: string;
+  plan_area_m2: number; slope_area_m2: number; basis: string;
+}
+export interface DesignStair {
+  risers: number; riser_height_mm: number; tread_depth_mm: number;
+  total_run_mm: number; width_mm: number; volume_m3: number;
+  comfortable: boolean; source_text: string;
+}
+export interface DesignRebar {
+  diameter_mm: number; spacing_mm: number; directions: number;
+  area_m2: number; kg_per_m2: number; total_kg: number;
+  formula: string; lap_factor: number;
+}
 export interface DesignAnalyseResult {
   ok: boolean;
   units: DesignUnit;
@@ -436,7 +465,15 @@ export interface DesignAnalyseResult {
   thickness_hint_mm: number | null;
   open_chains: DesignOpenChain[];
   skipped_entities: string[];
-  stats: Record<string, number | string[] | number[]>;
+  /** Bukaan yang berhasil ditempatkan & diukur (dipotong dari luas dinding). */
+  openings?: DesignOpening[];
+  /** Bukaan yang tidak dapat ditempatkan/diukur — dilaporkan, tidak dipaksa. */
+  openings_unplaced?: { block: string; reason: string }[];
+  roof?: DesignRoof | null;
+  stair?: DesignStair | null;
+  rebar?: DesignRebar | null;
+  rebar_spec?: Record<string, unknown> | null;
+  stats: Record<string, unknown>;
   boq: DesignBoq;
   note: string;
 }
@@ -471,14 +508,32 @@ export interface DesignRabResult {
   rule: string;
 }
 
+/** Galat HTTP yang membawa data tambahan dari server (mis. usulan satuan). */
+export class HttpError extends Error {
+  status: number;
+  hint: Record<string, unknown> | null;
+  constructor(status: number, message: string, hint: Record<string, unknown> | null) {
+    super(`${status} ${message}`);
+    this.name = "HttpError";
+    this.status = status;
+    this.hint = hint;
+  }
+}
+
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.text();
     // FastAPI redirects POST /api/projects -> /api/projects/ with a 307. Follow it
     // explicitly for non-GET verbs so the client is robust either way.
     let msg = body;
-    try { msg = (JSON.parse(body).detail ?? body); } catch { /* keep raw */ }
-    throw new Error(`${res.status} ${msg}`);
+    let hint: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(body);
+      msg = parsed.detail ?? body;
+      // `hint` tidak wajib ada; bila ada ia menjelaskan langkah berikutnya.
+      hint = (parsed.hint as Record<string, unknown>) ?? null;
+    } catch { /* keep raw */ }
+    throw new HttpError(res.status, String(msg), hint);
   }
   return (await res.json()) as T;
 }
@@ -704,6 +759,31 @@ export const api = {
     fetch(`${API}/api/design/dxf/rab`, {
       method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
     }).then(j<DesignRabResult>),
+
+  // ---- impor DWG: fungsi serverless terpisah (ezdwg) ----
+  /**
+   * DWG dikirim sebagai base64 untuk berkas kecil. Berkas besar diunggah
+   * lebih dulu lewat designUpload lalu dikirim sebagai `path` — server tidak
+   * pernah menyimpan berkas yang tidak dipakai.
+   */
+  dwgStatus: () => fetch(`${API}/api/design/dwg/status`).then(j<DwgStatus>),
+  dwgAnalyse: (body: Record<string, unknown>) =>
+    fetch(`${API}/api/design/dwg/analyse`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
+    }).then(j<DesignAnalyseResult>),
+  dwgModel3d: (body: Record<string, unknown>) =>
+    fetch(`${API}/api/design/dwg/model3d`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
+    }).then(j<DesignModel3D>),
+  dwgRab: (body: Record<string, unknown>) =>
+    fetch(`${API}/api/design/dwg/rab`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
+    }).then(j<DesignRabResult>),
+  /** Jalur unggah berkas desain besar (Storage) — dipakai DWG > ~4 MB. */
+  designUpload: (body: Record<string, unknown>) =>
+    fetch(`${API}/api/design/upload`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
+    }).then(j<{ path: string; sha256: string; bytes: number; format: string }>),
 
   // ---- impor IFC (#7 BIM) ----
   ifcDemoSummary: () => fetch(`${API}/api/bim/demo/ifc/summary`).then(j<IfcSummary>),

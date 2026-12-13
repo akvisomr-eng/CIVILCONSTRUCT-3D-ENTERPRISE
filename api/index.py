@@ -9,6 +9,7 @@ Penyimpanan proyek memakai Supabase (PostgREST), lihat _lib/store.py.
 from __future__ import annotations
 
 import json
+import base64
 import os
 import sys
 import traceback
@@ -39,10 +40,12 @@ import store  # noqa: E402
 # Util
 # ---------------------------------------------------------------------------
 class ApiError(Exception):
-    def __init__(self, status: int, detail: str):
+    def __init__(self, status: int, detail: str, hint=None):
         super().__init__(detail)
         self.status = status
         self.detail = detail
+        #: Data tambahan untuk klien (mis. usulan satuan). Tidak wajib.
+        self.hint = hint
 
 
 def _forbidden_to_api_error(fn):
@@ -1291,6 +1294,21 @@ def _design_params(body):
     thickness = _num("wall_thickness_mm")
     if thickness is not None and thickness <= 0:
         raise ApiError(400, "wall_thickness_mm harus > 0")
+    pitch = _num("roof_pitch_deg")
+    if pitch is not None and not (0 <= pitch < 80):
+        raise ApiError(400, "roof_pitch_deg harus 0..80 derajat")
+    overhang = _num("roof_overhang_mm", 600.0) or 0.0
+    if overhang < 0:
+        raise ApiError(400, "roof_overhang_mm tidak boleh negatif")
+    roof_kind = str(body.get("roof_kind") or "gable").lower()
+    if roof_kind not in ("flat", "gable"):
+        raise ApiError(400, "roof_kind harus 'flat' atau 'gable'")
+    stair_width = _num("stair_width_mm", 1200.0) or 0.0
+    if stair_width <= 0:
+        raise ApiError(400, "stair_width_mm harus > 0")
+    names = body.get("space_names")
+    if names is not None and not isinstance(names, list):
+        raise ApiError(400, "space_names harus daftar nama ruang")
     return {
         "level": str(body.get("level") or "Lantai 1"),
         "elevation": _num("elevation", 0.0) or 0.0,
@@ -1298,6 +1316,11 @@ def _design_params(body):
         "wall_thickness_mm": thickness,
         "wall_height_mm": height,
         "snap_tolerance_mm": _num("snap_tolerance_mm", 0.5) or 0.0,
+        "roof_pitch_deg": pitch,
+        "roof_overhang_mm": overhang,
+        "roof_kind": roof_kind,
+        "stair_width_mm": stair_width,
+        "space_names": [str(n) for n in names] if names else None,
     }
 
 
@@ -1306,11 +1329,99 @@ def _design_analyse(body):
     params = _design_params(body)
     try:
         imp, model = design_import.analyse_dxf(text, **params)
+    except design_import.UnitsMissing as e:
+        # 400 dengan petunjuk: pengguna tidak boleh buntu hanya karena
+        # berkasnya tidak menyimpan satuan. Usulan TIDAK diterapkan di sini —
+        # klien yang menampilkannya, pengguna yang memilih.
+        err = ApiError(400, f"DXF tidak dapat dibaca: {e}")
+        err.hint = e.hint
+        raise err
     except design_import.ImportError_ as e:
         raise ApiError(400, f"DXF tidak dapat dibaca: {e}")
     except Exception as e:  # noqa: BLE001 - masukan pengguna
         raise ApiError(400, f"DXF tidak sah: {e}")
     return imp, model
+
+
+# ---------------------------------------------------------------------------
+# Unggah berkas desain biner (DWG) — jalur untuk berkas besar
+# ---------------------------------------------------------------------------
+_DESIGN_UPLOAD_MAX = 24_000_000        # batas isi mentah (base64 lebih besar)
+
+
+def _design_signature(raw: bytes) -> str:
+    """Tentukan format dari ISI berkas, bukan dari nama.
+
+    Ekstensi berbohong: DWG bernama .dxf dan DXF bernama .dwg adalah kesalahan
+    yang umum. Yang menentukan adalah header biner/teksnya.
+    """
+    if raw[:6] == b"AC1015" or raw[:6] == b"AC1018" or raw[:6] == b"AC1021" \
+            or raw[:6] == b"AC1024" or raw[:6] == b"AC1027" or raw[:6] == b"AC1032" \
+            or raw[:4] == b"AC10":
+        return "dwg"
+    head = raw[:2048].lstrip()
+    if head.startswith(b"0") and b"SECTION" in raw[:4096]:
+        return "dxf"
+    if b"\x00" in raw[:1024]:
+        return "biner-tak-dikenal"
+    return "tak-dikenal"
+
+
+@route("POST", "api/design/upload")
+def _design_upload(_p, _q, _b, body):
+    """Simpan berkas desain (DWG) di Storage; kembalikan kunci objek + tautan.
+
+    Berkas biner tidak dapat dikirim sebagai teks seperti DXF. Body:
+    ``{"name": "denah.dwg", "content_base64": "...", "units": "mm"?}``.
+    Untuk berkas kecil, rute /api/design/dwg/* cukup memakai base64 langsung;
+    rute ini untuk berkas besar supaya tidak menembus batas body JSON.
+    """
+    _need_identity(_b)
+    _need_store()
+    if not body or not isinstance(body.get("content_base64"), str):
+        raise ApiError(400, "Field 'content_base64' wajib berisi isi berkas "
+                            "dalam base64")
+    name = str(body.get("name") or "berkas.dwg")
+    try:
+        raw = base64.b64decode(body["content_base64"], validate=True)
+    except Exception:
+        raise ApiError(400, "content_base64 bukan base64 yang sah")
+    if not raw:
+        raise ApiError(400, "berkas kosong")
+    if len(raw) > _DESIGN_UPLOAD_MAX:
+        raise ApiError(413, f"berkas melebihi {_DESIGN_UPLOAD_MAX // 1_000_000} MB")
+
+    fmt = _design_signature(raw)
+    if fmt == "biner-tak-dikenal":
+        raise ApiError(400, "berkas biner tidak dikenali. DWG yang sah diawali "
+                            "'AC10xx'; bila ini DWG dari versi sangat baru, "
+                            "simpan ulang sebagai DXF.")
+
+    import hashlib
+
+    digest = hashlib.sha256(raw).hexdigest()
+    suffix = "dwg" if fmt == "dwg" else ("dxf" if fmt == "dxf" else "bin")
+    path = store.design_upload_path(_b.get("X-Organization-Id") or "anon",
+                                    name, digest, suffix)
+    try:
+        meta = store.storage_put(path, raw,
+                                 "application/acad" if fmt == "dwg" else "application/dxf")
+    except RuntimeError as e:
+        raise ApiError(503, f"penyimpanan berkas tidak tersedia: {e}")
+    url = store.storage_signed_url(path, 600)
+    return 201, clean({
+        "ok": True, "path": path, "bytes": len(raw), "format": fmt,
+        "sha256": digest, "download_url": url,
+        "note": ("Tautan unduhan berlaku 10 menit. Berkas disimpan privat per "
+                 "organisasi."),
+    })
+
+
+@route("GET", "api/design/storage")
+def _design_storage(_p, _q, _b, _body):
+    """Status Storage desain; dipakai layar untuk memilih jalur unggah."""
+    return 200, clean({"ok": True, **store.storage_info(),
+                       "batas_mb": _DESIGN_UPLOAD_MAX // 1_000_000})
 
 
 @route("GET", "api/design/dxf/sample")
@@ -1337,10 +1448,19 @@ def _design_analyse_route(_p, _q, _b, body):
         "thickness_hint_mm": imp.thickness_hint_mm,
         "open_chains": imp.open_chains,
         "skipped_entities": imp.skipped_entities,
+        "openings": imp.openings,
+        "openings_unplaced": imp.openings_unplaced,
+        "roof": imp.roof,
+        "stair": imp.stair,
+        "rebar": imp.rebar,
+        "rebar_spec": imp.rebar_spec,
         "stats": imp.stats,
         "boq": boq,
         "note": ("Angka berasal dari geometri DXF. Dinding tanpa ketebalan "
-                 "TIDAK dihitung dan muncul di walls_without_thickness."),
+                 "TIDAK dihitung dan muncul di walls_without_thickness. "
+                 "Bukaan dipotong hanya bila ukurannya terukur; atap hanya "
+                 "bila roof_pitch_deg dikirim; besi hanya bila denah menulis "
+                 "notasi tulangan."),
     })
 
 
@@ -2272,7 +2392,10 @@ class handler(BaseHTTPRequestHandler):
                     else:
                         self._json(status, payload)
                 except ApiError as e:
-                    self._json(e.status, {"detail": e.detail})
+                    body = {"detail": e.detail}
+                    if getattr(e, "hint", None):
+                        body["hint"] = e.hint
+                    self._json(e.status, body)
                 except Exception as e:  # noqa: BLE001 - galat tak terduga
                     # Traceback dicatat di log server, TIDAK dikirim ke klien:
                     # ia membocorkan struktur berkas, nama internal, dan kadang

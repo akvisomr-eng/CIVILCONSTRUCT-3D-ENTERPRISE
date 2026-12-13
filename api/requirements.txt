@@ -1,2 +1,5 @@
 numpy==2.1.3
 scipy==1.14.1
+# Pembaca DWG R13-R2018 untuk fungsi terpisah api/dwg.py (bukan untuk
+# api/index.py: wheel biner ~besar, jangan menanggung cold start rute lain).
+ezdwg==0.24.0

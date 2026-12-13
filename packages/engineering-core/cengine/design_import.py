@@ -63,6 +63,18 @@ class ImportError_(ValueError):
     """Masukan desain tidak dapat dibaca. Selalu pesan yang menyebut sebabnya."""
 
 
+class UnitsMissing(ImportError_):
+    """Satuan berkas tidak dinyatakan.
+
+    Membawa ``hint`` berisi usulan satuan yang dapat ditampilkan klien.
+    Usulan TIDAK diterapkan otomatis — lihat ``guess_units``.
+    """
+
+    def __init__(self, message: str, hint: Optional[Dict[str, object]] = None) -> None:
+        super().__init__(message)
+        self.hint = hint or {}
+
+
 class DesignError(ValueError):
     """Parameter perhitungan tidak sah (bukan soal format berkas)."""
 
@@ -131,7 +143,7 @@ def read_units(header_pairs: Sequence[Tuple[int, str]],
             break
 
     if raw is None or raw == 0:
-        raise ImportError_(
+        raise UnitsMissing(
             "satuan gambar tidak dinyatakan ($INSUNITS = "
             f"{'tidak ada' if raw is None else '0 / tanpa satuan'}). "
             "Koordinat DXF tidak punya satuan bawaan, jadi luas dan volume "
@@ -143,6 +155,59 @@ def read_units(header_pairs: Sequence[Tuple[int, str]],
             "mis. parsec, tahun cahaya). Simpan ulang dalam mm, cm, m, in, atau ft.")
     factor, name = _INSUNITS_TO_MM[raw]
     return Units(factor=factor, name=name, source="header", raw_insunits=raw)
+
+
+def guess_units(extent_mm_if_mm: float) -> Dict[str, object]:
+    """Usulkan satuan dari rentang ukuran, TANPA menerapkannya.
+
+    Latar: menolak berkas tanpa ``$INSUNITS`` adalah sikap yang benar, tetapi
+    menolak tanpa memberi jalan keluar membuat pengguna buntu. Fungsi ini
+    menghitung usulan **beserta alasannya**, dan pemanggil wajib menampilkan
+    usulan itu kepada pengguna untuk dikonfirmasi.
+
+    Kenapa tidak diterapkan otomatis: denah rumah 8 m terbaca 8000 pada
+    berkas milimeter, 800 pada berkas sentimeter, dan 8 pada berkas meter.
+    Ketiganya sah. Yang membedakan hanyalah kebiasaan, dan kebiasaan bukan
+    bukti. Menerapkannya diam-diam adalah persis kesalahan yang dihindari.
+    """
+    if extent_mm_if_mm <= 0:
+        return {"usulan": None, "alasan": "tidak ada geometri untuk diukur"}
+
+    # Rentang bangunan yang masuk akal: 1 m .. 200 m.
+    # Urutan mencerminkan KEBIASAAN CAD, bukan abjad: denah rumah hampir
+    # selalu digambar dalam milimeter, sehingga bentang 8000 hampir pasti
+    # 8 m — bukan 80 m dalam sentimeter. Urutan ini hanya memengaruhi
+    # usulan pertama; semua kandidat tetap diperlihatkan.
+    kandidat = []
+    for name, factor in (("mm", 1.0), ("m", 1000.0), ("cm", 10.0),
+                         ("in", 25.4), ("ft", 304.8)):
+        as_mm = extent_mm_if_mm * factor
+        if 1000.0 <= as_mm <= 200_000.0:
+            kandidat.append((name, as_mm))
+    if not kandidat:
+        return {
+            "usulan": None,
+            "alasan": (f"bentang {extent_mm_if_mm:g} tidak masuk akal untuk "
+                       "bangunan pada satuan mana pun (1–200 m)"),
+        }
+    if len(kandidat) == 1:
+        name, as_mm = kandidat[0]
+        return {
+            "usulan": name,
+            "bentang_jika_m": round(as_mm / 1000.0, 2),
+            "alasan": (f"hanya satuan '{name}' yang menghasilkan bentang wajar "
+                       f"({as_mm / 1000.0:.1f} m)"),
+            "yakin": True,
+        }
+    daftar = ", ".join(f"{n} → {v / 1000.0:.1f} m" for n, v in kandidat)
+    return {
+        "usulan": kandidat[0][0],
+        "kandidat": [{"satuan": n, "bentang_m": round(v / 1000.0, 2)}
+                     for n, v in kandidat],
+        "alasan": (f"beberapa satuan menghasilkan bentang wajar ({daftar}); "
+                   "pilih salah satu — usulan pertama hanya tebakan"),
+        "yakin": len(kandidat) == 1,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -206,6 +271,30 @@ def _pairs(text: str) -> List[Tuple[int, str]]:
                 "Buka berkasnya di AutoCAD/LibreCAD lalu simpan/ekspor ulang "
                 "sebagai 'DXF ASCII'. Berkas .dwg tidak dapat dibaca di sini.")
     return out
+
+
+def _raw_extent(entity_pairs: Sequence[Tuple[int, str]]) -> float:
+    """Bentang terbesar (dalam satuan berkas) — bahan usulan satuan."""
+    xs: List[float] = []
+    ys: List[float] = []
+    for group in _group_entities(entity_pairs):
+        kind = group[0][1].strip().upper()
+        if kind not in ("LINE", "LWPOLYLINE", "CIRCLE", "ARC"):
+            continue
+        for code, value in group:
+            if code in (10, 11):
+                try:
+                    xs.append(float(value))
+                except ValueError:
+                    continue
+            elif code in (20, 21):
+                try:
+                    ys.append(float(value))
+                except ValueError:
+                    continue
+    if not xs or not ys:
+        return 0.0
+    return max(max(xs) - min(xs), max(ys) - min(ys))
 
 
 def _sections(pairs: Sequence[Tuple[int, str]]) -> Dict[str, List[Tuple[int, str]]]:
@@ -417,7 +506,13 @@ def read_dxf(text: str, *, units: Optional[str] = None,
             "Berkas DWG harus disimpan ulang sebagai DXF dari AutoCAD/LibreCAD.")
 
     sections = _sections(pairs)
-    units_info = read_units(sections.get("HEADER", []), explicit=units)
+    try:
+        units_info = read_units(sections.get("HEADER", []), explicit=units)
+    except UnitsMissing as e:
+        # Beri jalan keluar: ukur bentang geometri untuk mengusulkan satuan.
+        extent = _raw_extent(sections.get("ENTITIES", []))
+        e.hint = guess_units(extent)
+        raise
 
     # Blok harus dibaca lebih dulu, supaya INSERT dapat diselesaikan.
     # Definisi blok dapat berada di section BLOCKS *atau* di dalam ENTITIES
@@ -453,6 +548,11 @@ def read_dxf(text: str, *, units: Optional[str] = None,
     # entitas ruang model
     entities: List[RawEntity] = []
     skipped: List[str] = []
+    # INSERT asli dipertahankan TERPISAH: setelah diperluas menjadi geometri,
+    # jejak "ini blok pintu di titik X" hilang. Tanpa daftar ini, deteksi
+    # bukaan tidak pernah menemukan apa pun — geometri bloknya ada, tetapi
+    # tidak ada yang memberi tahu bahwa itu pintu dan di mana ia dipasang.
+    inserts: List[RawEntity] = []
     groups = _group_entities(sections.get("ENTITIES", []))
     i, n = 0, len(groups)
     pending_polyline: Optional[RawEntity] = None
@@ -497,6 +597,7 @@ def read_dxf(text: str, *, units: Optional[str] = None,
             pending_polyline = None
 
         if ent.kind == "insert":
+            inserts.append(ent)
             rows, cols, drow, dcol = ent.array
             at = ent.insert_at or (0.0, 0.0)
             members = blocks.get(ent.block_name)
@@ -526,7 +627,7 @@ def read_dxf(text: str, *, units: Optional[str] = None,
         _emit(pending_polyline)
 
     return {"units": units_info, "entities": entities, "blocks": blocks,
-            "skipped": sorted(set(skipped))}
+            "inserts": inserts, "skipped": sorted(set(skipped))}
 
 
 # ---------------------------------------------------------------------------
@@ -727,6 +828,336 @@ def _thickness_from_text(text: str) -> Optional[float]:
 
 
 # ---------------------------------------------------------------------------
+# Bukaan (pintu/jendela)
+# ---------------------------------------------------------------------------
+#: Kata kunci nama blok → jenis bukaan. Hanya untuk MENENTUKAN JENIS, bukan
+#: ukuran: ukuran selalu diukur dari geometri blok.
+_OPENING_HINTS: Tuple[Tuple[Tuple[str, ...], str], ...] = (
+    (("PINTU", "DOOR", "P1", "P2", "DR"), "door"),
+    (("JENDELA", "WINDOW", "J1", "J2", "WN"), "window"),
+)
+
+
+def _opening_kind(block_name: str) -> Optional[str]:
+    name = (block_name or "").upper()
+    if not name:
+        return None
+    for tokens, kind in _OPENING_HINTS:
+        for tok in tokens:
+            if len(tok) <= 3 and tok.isalnum() and tok[0].isalpha():
+                # token pendek (P1, DR) hanya cocok bila menjadi awalan nama
+                if name.startswith(tok) or f"-{tok}" in name or f"_{tok}" in name:
+                    return kind
+            elif tok in name:
+                return kind
+    return None
+
+
+def _bbox(points: Sequence[Point]) -> Optional[Tuple[float, float, float, float]]:
+    if not points:
+        return None
+    xs = [p[0] for p in points]
+    ys = [p[1] for p in points]
+    return (min(xs), min(ys), max(xs), max(ys))
+
+
+def opening_from_block(members: Sequence["RawEntity"],
+                       kind: str) -> Optional[Dict[str, float]]:
+    """Ukur bukaan DARI GEOMETRI blok, bukan dari namanya.
+
+    Nama blok memberi tahu apakah itu pintu atau jendela; ukurannya tidak.
+    "PINTU-800" bisa saja berisi daun 900 mm. Yang dipakai adalah kotak
+    pembatas geometri blok (dalam satuan berkas, relatif terhadap titik sisip).
+    Mengembalikan ``None`` bila geometrinya tidak dapat diukur — pemanggil
+    harus memperlakukannya sebagai bukaan tanpa ukuran, bukan mengarang.
+    """
+    pts: List[Point] = []
+    for m in members:
+        pts.extend(m.points)
+        if m.center is not None:
+            r = abs(m.radius)
+            pts.extend([(m.center[0] - r, m.center[1] - r),
+                        (m.center[0] + r, m.center[1] + r)])
+    box = _bbox(pts)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return None
+    # Bukaan digambar menghadap sumbu X lokal blok: LEBAR adalah rentang X,
+    # TINGGI adalah rentang Y. Versi pertama memakai sisi terpanjang sebagai
+    # lebar; untuk pintu 900 × 2100 itu berarti lebar 2100 dan tinggi 900 —
+    # angka yang tampak wajar tetapi salah, dan memotong luas dinding dengan
+    # bentuk yang keliru.
+    width, height = w, h
+    return {"width_mm": width, "height_mm": height,
+            "sill_mm": 0.0 if kind == "door" else None}  # type: ignore[dict-item]
+
+
+def _project_on_wall(w: Point, a: Point, b: Point) -> Tuple[float, float]:
+    """(jarak sepanjang dinding dari a, jarak tegak lurus ke garis)."""
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L2 = dx * dx + dy * dy
+    if L2 <= 0:
+        return 0.0, math.dist(w, a)
+    t = ((w[0] - a[0]) * dx + (w[1] - a[1]) * dy) / L2
+    proj = (a[0] + t * dx, a[1] + t * dy)
+    return t, math.dist(w, proj)
+
+
+def attach_openings(wall_centrelines: List[Tuple[Point, Point, float]],
+                    inserts: Sequence["RawEntity"],
+                    blocks: Dict[str, List["RawEntity"]],
+                    wall_height_mm: float,
+                    *,
+                    max_offset_mm: float = 400.0,
+                    ) -> Tuple[List[Dict[str, object]], List[Dict[str, object]]]:
+    """Tempelkan bukaan ke dinding terdekat.
+
+    Mengembalikan ``(terpasang, tak_terpasang)``. Bukaan yang tidak menyentuh
+    dinding mana pun TIDAK dipaksa masuk — ia dilaporkan, karena memotong
+    luas dinding dengan bukaan yang salah tempat menghasilkan dinding lebih
+    tipis dari kenyataan.
+    """
+    placed: List[Dict[str, object]] = []
+    unplaced: List[Dict[str, object]] = []
+
+    for ins in inserts:
+        kind = _opening_kind(ins.block_name)
+        if kind is None:
+            continue
+        members = blocks.get(ins.block_name) or []
+        size = opening_from_block(members, kind)
+        at = ins.insert_at or (ins.points[0] if ins.points else None)
+        if at is None:
+            unplaced.append({"block": ins.block_name,
+                             "reason": "titik sisip tidak diketahui"})
+            continue
+        if size is None:
+            unplaced.append({"block": ins.block_name,
+                             "reason": "geometri blok tidak dapat diukur"})
+            continue
+
+        best: Optional[Tuple[float, int, float]] = None
+        for idx, (a, b, _th) in enumerate(wall_centrelines):
+            t, dist = _project_on_wall(at, a, b)
+            if best is None or dist < best[0]:
+                best = (dist, idx, t)
+        if best is None or best[0] > max_offset_mm:
+            unplaced.append({
+                "block": ins.block_name,
+                "at": [round(v, 1) for v in at],
+                "reason": ("tidak menempel pada dinding mana pun "
+                           f"(jarak terdekat {best[0]:.0f} mm)" if best
+                           else "tidak ada dinding"),
+            })
+            continue
+
+        dist, idx, t = best
+        a, b, _th = wall_centrelines[idx]
+        length = math.dist(a, b)
+        if not (0.0 <= t <= 1.0):
+            unplaced.append({"block": ins.block_name,
+                             "reason": "titik sisip di luar panjang dinding"})
+            continue
+        offset = t * length
+        width = size["width_mm"]
+        # Bukaan yang lebih lebar dari dindingnya adalah kesalahan gambar,
+        # bukan izin memotong seluruh dinding.
+        if width > length + 1e-6:
+            unplaced.append({
+                "block": ins.block_name,
+                "reason": (f"lebar bukaan {width:.0f} mm melebihi panjang "
+                           f"dinding {length:.0f} mm"),
+            })
+            continue
+        height = min(float(size["height_mm"]), wall_height_mm)
+        placed.append({
+            "wall_index": idx, "kind": kind, "block": ins.block_name,
+            "offset_mm": round(max(0.0, min(offset - width / 2.0,
+                                            length - width)), 2),
+            "width_mm": width, "height_mm": height,
+            "distance_to_wall_mm": round(dist, 2),
+        })
+
+    return placed, unplaced
+
+
+# ---------------------------------------------------------------------------
+# Atap dari denah
+# ---------------------------------------------------------------------------
+#: Kata kunci lapisan/nama blok atap.
+_ROOF_HINTS = ("ATAP", "ROOF", "GENTENG", "TILE", "SPAN")
+
+
+def roof_from_footprint(spaces: Sequence["Space"], *,
+                        pitch_deg: float = 30.0, overhang_mm: float = 600.0,
+                        kind: str = "gable") -> Optional[Dict[str, object]]:
+    """Susun atap dari tapak bangunan yang SUNGGUH terbaca dari denah.
+
+    ``bim.Roof`` membutuhkan lebar × panjang. Nilai itu diambil dari kotak
+    pembatas gabungan semua ruang — bukan dari angka bawaan. Tanpa ruang,
+    tidak ada atap: mengarang atap untuk denah kosong akan menambah luas
+    genteng dan gording yang tidak pernah diminta siapa pun.
+    """
+    pts: List[Point] = [p for sp in spaces for p in sp.polygon_mm]
+    box = _bbox(pts)
+    if box is None:
+        return None
+    x0, y0, x1, y1 = box
+    width, length = x1 - x0, y1 - y0
+    if width <= 0 or length <= 0:
+        return None
+    if pitch_deg < 0 or pitch_deg >= 80:
+        raise DesignError("pitch atap harus 0..80 derajat")
+    cand = bim.Roof("R-Atap", "Atap", width=width, length=length,
+                    pitch_deg=pitch_deg, overhang=overhang_mm, kind=kind)
+    # Luas miring dari bim.Roof (sudah memperhitungkan pelana dan overhang).
+    slope_m2 = cand.slope_area() / 1e6
+    return {
+        "width_mm": round(width, 2), "length_mm": round(length, 2),
+        "pitch_deg": pitch_deg, "overhang_mm": overhang_mm, "kind": kind,
+        "plan_area_m2": round(cand.plan_area() / 1e6, 4),
+        "slope_area_m2": round(slope_m2, 4),
+        "basis": ("kotak pembatas ruang terbaca + overhang; luas miring "
+                  "memakai rumus bim.Roof"),
+    }
+
+
+def roof_hint_levels(layers: Sequence[str]) -> List[str]:
+    """Lapisan yang menandakan atap (dilaporkan, tidak dipakai menebak)."""
+    return [l for l in layers if any(h in l.upper() for h in _ROOF_HINTS)]
+
+
+# ---------------------------------------------------------------------------
+# Tangga dari tanda riser
+# ---------------------------------------------------------------------------
+_RISER_RE = None
+
+
+def stair_from_annotation(text: str, *, floor_height_mm: float,
+                          total_run_mm: Optional[float] = None,
+                          width_mm: float = 1200.0) -> Optional[Dict[str, object]]:
+    """Baca jumlah riser dari teks seperti "TANGGA 18R" atau "18 RISER".
+
+    Banyak denah menuliskan jumlah anak tangga, bukan menggambar seluruh
+    profilnya. Bila teksnya tidak menyebut jumlah riser, TIDAK ditebak dari
+    tinggi lantai: tinggi riser 175 mm adalah kebiasaan, bukan hukum.
+    """
+    import re
+
+    t = (text or "").upper()
+    if "TANGGA" not in t and "STAIR" not in t and "RISER" not in t:
+        return None
+    m = re.search(r"(\d{1,2})\s*(?:R\b|RISER|ANAK)", t)
+    if not m:
+        return None
+    risers = int(m.group(1))
+    if not (3 <= risers <= 60):
+        return None
+    rise = floor_height_mm
+    if rise <= 0:
+        return None
+    # Panjang datar: tiap tanjakan idealnya 300 mm; bila denah menyebut run,
+    # pakai angka denah itu.
+    run = total_run_mm if total_run_mm else 300.0 * max(1, risers - 1)
+    st = bim.Stair("T-01", "Lantai 1", total_rise=rise, total_run=run,
+                   width=width_mm, risers=risers)
+    # Volume badan tangga: prisma dengan tebal rata-rata setengah tinggi lantai
+    # (bentuk tangga mengisi separuh kotak yang dilaluinya). Ini perkiraan
+    # YANG DINYATAKAN, bukan volume beton presisi — bekisting dan rusuk
+    # tangga tidak dihitung.
+    volume_m3 = (run / 1000.0) * (width_mm / 1000.0) * (rise / 1000.0) / 2.0
+    return {
+        "risers": risers,
+        "volume_m3": round(volume_m3, 4),
+        "volume_basis": ("panjang datar × lebar × (tinggi lantai / 2); "
+                         "bekisting dan rusuk tidak termasuk"),
+        "riser_height_mm": round(st.riser_height(), 2),
+        "tread_depth_mm": round(st.tread_depth(), 2),
+        "total_run_mm": round(run, 2),
+        "width_mm": width_mm,
+        "comfort": ("riser 150–190 mm dan tanjakan 250–320 mm adalah rentang "
+                    "nyaman; di luar itu dilaporkan, bukan diperbaiki diam-diam"),
+        "comfortable": bool(150 <= st.riser_height() <= 190
+                            and 250 <= st.tread_depth() <= 320),
+        "source_text": text.strip(),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Pembesian dari notasi gambar
+# ---------------------------------------------------------------------------
+#: Massa besi beton per meter (kg/m) menurut diameter nominal.
+#: Nilai ini adalah 0,006165 × d² — rumus massa silinder baja (7850 kg/m³),
+#: bukan angka hafalan. Contoh: D13 → 1,042 kg/m.
+def rebar_unit_mass(diameter_mm: float) -> float:
+    return 7850.0 * math.pi * (diameter_mm / 1000.0) ** 2 / 4.0
+
+
+#: Notasi tulangan yang lazim di denah Indonesia.
+#: "D13-150", "Ø10-200", "BESI D10 @200", "D13@150".
+_REBAR_RE = r"(?:BESI|TULANGAN|REBAR)?\s*[DØΦ]\s*(\d{1,2})\s*[-@]\s*(\d{1,3})"
+
+
+def parse_rebar(text: str) -> Optional[Dict[str, object]]:
+    """Baca notasi seperti "D13-150" → diameter 13 mm, jarak 150 mm.
+
+    Tanpa notasi yang jelas, mengembalikan ``None``. Tidak ada diameter
+    "bawaan": D10 dan D13 memberi berat yang berbeda 69%.
+    """
+    import re
+
+    if not text:
+        return None
+    t = text.upper().replace("MM", "")
+    m = re.search(_REBAR_RE, t)
+    if not m:
+        return None
+    dia = int(m.group(1))
+    spasi = int(m.group(2))
+    if not (6 <= dia <= 32) or not (50 <= spasi <= 400):
+        return None
+    return {"diameter_mm": dia, "spacing_mm": spasi,
+            "unit_mass_kg_per_m": round(rebar_unit_mass(dia), 4),
+            "source_text": text.strip()}
+
+
+def rebar_from_area(area_m2: float, spec: Dict[str, object],
+                    *, directions: int = 2,
+                    lap_factor: float = 0.0) -> Dict[str, object]:
+    """Berat besi untuk luas pelat, dari diameter dan jarak yang TERBACA.
+
+    Rumus yang dipakai (dinyatakan terbuka, dapat dihitung ulang siapa pun):
+
+        kg/m² per arah = massa per meter / jarak (m)
+        total          = luas × Σ kg/m² semua arah × (1 + lap)
+
+    ``lap_factor`` 0 berarti sambungan/lewatan TIDAK dihitung. Itu pilihan
+    sadar: panjang lewatan bergantung detail yang tidak ada di denah, dan
+    menambahkannya tanpa dasar akan membuat berat terlihat lebih lengkap
+    daripada kenyataannya.
+    """
+    dia = float(spec["diameter_mm"])
+    spasi_m = float(spec["spacing_mm"]) / 1000.0
+    per_m = rebar_unit_mass(dia)
+    per_m2_per_direction = per_m / spasi_m
+    total_kg_per_m2 = per_m2_per_direction * directions * (1.0 + lap_factor)
+    return {
+        "diameter_mm": dia,
+        "spacing_mm": float(spec["spacing_mm"]),
+        "directions": directions,
+        "area_m2": round(area_m2, 4),
+        "kg_per_m2": round(total_kg_per_m2, 4),
+        "total_kg": round(area_m2 * total_kg_per_m2, 3),
+        "lap_factor": lap_factor,
+        "formula": ("luas × (massa/m ÷ jarak) × jumlah arah × (1 + lap); "
+                    "massa/m = 7850 × π × d² / 4"),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Hasil impor
 # ---------------------------------------------------------------------------
 @dataclass
@@ -752,18 +1183,52 @@ class DesignImport:
     open_chains: List[Dict[str, object]]
     stats: Dict[str, object]
     wall_height_mm: float = 3000.0
+    #: Bukaan hasil ukur geometri, sudah ditempelkan ke dinding.
+    openings: List[Dict[str, object]] = field(default_factory=list)
+    #: Bukaan yang tidak dapat ditempatkan/diukur — dilaporkan, tidak dipaksa.
+    openings_unplaced: List[Dict[str, object]] = field(default_factory=list)
+    #: Atap dari tapak bangunan (None bila tidak diminta/tidak ada ruang).
+    roof: Optional[Dict[str, object]] = None
+    #: Tangga dari teks denah (None bila tidak disebut).
+    stair: Optional[Dict[str, object]] = None
+    #: Notasi pembesian terbaca (None bila denah tidak menyebut).
+    rebar_spec: Optional[Dict[str, object]] = None
+    #: Berat besi pelat (None bila tidak ada notasi).
+    rebar: Optional[Dict[str, object]] = None
     #: Ketebalan yang benar-benar terbaca dari teks/parameter, untuk ditawarkan
     #: ke pengguna. ``None`` bila tidak ada satu pun yang terbaca.
     thickness_hint_mm: Optional[float] = None
 
 
-def analyse_dxf(text: str, *, level: str = "Lantai 1", elevation: float = 0.0,
-                units: Optional[str] = None,
-                wall_thickness_mm: Optional[float] = None,
-                wall_height_mm: float = 3000.0,
-                thickness_layers: Sequence[str] = ("DINDING", "WALL"),
-                snap_tolerance_mm: float = 0.5,
-                ) -> Tuple[DesignImport, bim.BuildingModel]:
+def analyse_dxf(text: str, **kwargs) -> Tuple[DesignImport, bim.BuildingModel]:
+    """DXF (teks) → DesignImport + BuildingModel. Lihat ``analyse_entities``."""
+    read = read_dxf(text, units=kwargs.get("units"))
+    rest = {k: v for k, v in kwargs.items() if k != "units"}
+    return analyse_entities(read["entities"], units=read["units"],
+                            skipped=read["skipped"],  # type: ignore[arg-type]
+                            blocks_defined=len(read["blocks"]),
+                            blocks=read["blocks"],  # type: ignore[arg-type]
+                            inserts=read.get("inserts"),  # type: ignore[arg-type]
+                            **rest)  # type: ignore[arg-type]
+
+
+def analyse_entities(raw_entities: Sequence["RawEntity"], *,
+                     units: "Units",
+                     skipped: Optional[Sequence[str]] = None,
+                     blocks_defined: int = 0,
+                     blocks: Optional[Dict[str, List["RawEntity"]]] = None,
+                     inserts: Optional[Sequence["RawEntity"]] = None,
+                     level: str = "Lantai 1", elevation: float = 0.0,
+                     wall_thickness_mm: Optional[float] = None,
+                     wall_height_mm: float = 3000.0,
+                     thickness_layers: Sequence[str] = ("DINDING", "WALL"),
+                     snap_tolerance_mm: float = 0.5,
+                     roof_pitch_deg: Optional[float] = None,
+                     roof_overhang_mm: float = 600.0,
+                     roof_kind: str = "gable",
+                     stair_width_mm: float = 1200.0,
+                     space_names: Optional[Sequence[str]] = None,
+                     ) -> Tuple[DesignImport, bim.BuildingModel]:
     """DXF → ruang + dinding → BuildingModel (3D).
 
     ``wall_thickness_mm`` eksplisit berlaku untuk SEMUA garis dinding;
@@ -771,9 +1236,8 @@ def analyse_dxf(text: str, *, level: str = "Lantai 1", elevation: float = 0.0,
     tanpa ketebalan tetap dikembalikan di geometrinya tetapi tidak menghasilkan
     volume, dan dilaporkan di ``unresolved``.
     """
-    read = read_dxf(text, units=units)
-    u: Units = read["units"]  # type: ignore[assignment]
-    raw: List[RawEntity] = read["entities"]  # type: ignore[assignment]
+    u: Units = units
+    raw: List[RawEntity] = list(raw_entities)
 
     # konversi ke mm
     entities: List[RawEntity] = []
@@ -832,6 +1296,8 @@ def analyse_dxf(text: str, *, level: str = "Lantai 1", elevation: float = 0.0,
         if inside_of_kept:
             continue
         kept.append(poly)
+        # Nama dari pengguna diterapkan belakangan (lihat di bawah) supaya
+        # indeksnya stabil terhadap urutan geometri, bukan urutan penyebutan.
         cx = sum(p[0] for p in poly) / len(poly)
         cy = sum(p[1] for p in poly) / len(poly)
         name = ""
@@ -848,6 +1314,20 @@ def analyse_dxf(text: str, *, level: str = "Lantai 1", elevation: float = 0.0,
         spaces.append(Space(name=name, polygon_mm=list(poly), named=named,
                             area_m2=area / 1e6, perimeter_m=perim / 1000.0,
                             centroid_m=(cx / 1000.0, cy / 1000.0)))
+
+    # Ruang tanpa teks: pengguna boleh menamainya (mis. lewat UI). Nama hanya
+    # diberikan bila pengguna MEMBERIKANNYA; selain itu tetap RUANG-xx dan
+    # dilaporkan, karena nama ruang memengaruhi pengelompokan RAB.
+    if space_names:
+        unnamed = [sp for sp in spaces if not sp.named]
+        for sp, new_name in zip(unnamed, [n for n in space_names if n]):
+            sp.name = str(new_name).strip()
+            sp.named = True
+    unnamed_report = [
+        {"index": i, "name": sp.name, "area_m2": round(sp.area_m2, 3),
+         "centroid_m": [round(v, 2) for v in sp.centroid_m]}
+        for i, sp in enumerate(spaces) if not sp.named
+    ]
 
     # dinding: tiap segmen jadi dinding BIM bila ketebalannya diketahui
     unresolved: List[Dict[str, object]] = []
@@ -910,15 +1390,47 @@ def analyse_dxf(text: str, *, level: str = "Lantai 1", elevation: float = 0.0,
             name=f"S-{i + 1:03d}", level=level, polygon=sp.polygon_mm,
             thickness=120.0, material="beton"))
 
-    openings = sum(1 for e in entities
-                   if e.block_name and any(tok in e.block_name.upper()
-                                           for tok in ("PINTU", "DOOR", "JENDELA",
-                                                       "WINDOW", "KUSEN")))
+    # Bukaan: hanya blok yang JENISNYA dikenali dan UKURANNYA terukur.
+    # `inserts` datang dari pembaca (sebelum perluasan blok); bila tidak
+    # tersedia, jatuh ke entitas yang masih berbentuk insert.
+    insert_list = list(inserts) if inserts is not None else \
+        [e for e in raw if e.kind == "insert"]
+    placed, unplaced = attach_openings(walls, insert_list, blocks or {},
+                                       wall_height_mm)
+    openings = len(placed)
+
+    # Atap hanya bila diminta (pitch > 0) DAN ada ruang terbaca.
+    roof: Optional[Dict[str, object]] = None
+    if roof_pitch_deg is not None and roof_pitch_deg > 0 and spaces:
+        roof = roof_from_footprint(spaces, pitch_deg=roof_pitch_deg,
+                                   overhang_mm=roof_overhang_mm, kind=roof_kind)
+
+    # Tangga hanya dari teks yang benar-benar menyebut jumlah riser.
+    stair: Optional[Dict[str, object]] = None
+    for t in texts:
+        cand = stair_from_annotation(t.text, floor_height_mm=wall_height_mm,
+                                     width_mm=stair_width_mm)
+        if cand is not None:
+            stair = cand
+            break
+
+    # Pembesian: hanya bila denah MENULIS diameter dan jaraknya.
+    rebar_spec: Optional[Dict[str, object]] = None
+    for t in texts:
+        cand = parse_rebar(t.text)
+        if cand is not None:
+            rebar_spec = cand
+            break
+    rebar: Optional[Dict[str, object]] = None
+    if rebar_spec is not None:
+        slab_m2 = sum(sp.area_m2 for sp in spaces)
+        if slab_m2 > 0:
+            rebar = rebar_from_area(slab_m2, rebar_spec)
 
     stats = {
         "entities_total": len(raw),
         "entities_after_insert_expansion": len(entities),
-        "blocks_defined": len(read["blocks"]),  # type: ignore[arg-type]
+        "blocks_defined": blocks_defined,
         "layers": layers,
         "segments_wall": len(walls),
         "loops_closed": len(loops),
@@ -926,13 +1438,26 @@ def analyse_dxf(text: str, *, level: str = "Lantai 1", elevation: float = 0.0,
         "spaces_named": sum(1 for s in spaces if s.named),
         "walls_with_thickness": len(walls),
         "walls_without_thickness": len(unresolved),
+        "openings_placed": len(placed),
+        "openings_unplaced": len(unplaced),
+        "roof": bool(roof),
+        "stair": bool(stair),
+        "roof_layers": roof_hint_levels(layers),
+        "unnamed_spaces": unnamed_report,
+        "rebar": bool(rebar),
     }
     imp = DesignImport(
         units=u, wall_centrelines=walls, spaces=spaces,
         openings_detected=openings, unresolved=unresolved,
-        skipped_entities=read["skipped"],  # type: ignore[arg-type]
+        skipped_entities=list(skipped or []),
         open_chains=open_chains, stats=stats,
         wall_height_mm=wall_height_mm,
+        openings=placed,
+        openings_unplaced=unplaced,
+        roof=roof,
+        stair=stair,
+        rebar_spec=rebar_spec,
+        rebar=rebar,
         thickness_hint_mm=(wall_thickness_mm
                            or (thick_texts[0][1] if thick_texts else None)),
     )
@@ -961,12 +1486,35 @@ def quantity_to_boq(imp: DesignImport) -> Dict[str, object]:
     beserta alasannya.
     """
     wall_length = sum(math.dist(a, b) for a, b, _th in imp.wall_centrelines) / 1000.0
-    # Panjang (mm) → m, tebal (mm) → m, lalu dikali tinggi dinding yang
-    # BENAR-BENAR dipakai model. Mencampur satuan di sini akan menghasilkan
-    # volume 1000× salah tanpa error apa pun.
+    height_m = _height_of(imp)
+
+    # Luas bukaan per dinding. Hanya bukaan yang UKURANNYA terbaca yang
+    # dipotong; bukaan tanpa ukuran tetap dihitung sebagai dinding penuh dan
+    # dilaporkan — memotong dengan ukuran karangan membuat volume lebih kecil
+    # dari kenyataan, dan volume yang kurang langsung tampak "hemat" di RAB.
+    openings_by_wall: Dict[int, float] = {}
+    for op in getattr(imp, "openings", []) or []:
+        idx = int(op.get("wall_index", -1))  # type: ignore[arg-type]
+        if idx < 0:
+            continue
+        w = float(op.get("width_mm") or 0.0)
+        h = float(op.get("height_mm") or 0.0)
+        if w > 0 and h > 0:
+            openings_by_wall[idx] = openings_by_wall.get(idx, 0.0) + (w * h) / 1e6
+
     wall_volume = 0.0
-    for a, b, th in imp.wall_centrelines:
-        wall_volume += (math.dist(a, b) / 1000.0) * (th / 1000.0) * _height_of(imp)
+    wall_gross_volume = 0.0
+    for idx, (a, b, th) in enumerate(imp.wall_centrelines):
+        length_m = math.dist(a, b) / 1000.0
+        thickness_m = th / 1000.0
+        gross = length_m * thickness_m * height_m
+        net_area = max(0.0, length_m * height_m - openings_by_wall.get(idx, 0.0))
+        wall_gross_volume += gross
+        # Luas bersih tidak pernah negatif: bukaan yang melebihi bidang dinding
+        # adalah kesalahan gambar, bukan izin menghasilkan volume negatif.
+        wall_volume += net_area * thickness_m
+
+    opening_area = sum(openings_by_wall.values())
     slab_area = sum(sp.area_m2 for sp in imp.spaces)
 
     lines: List[Dict[str, object]] = []
@@ -981,6 +1529,36 @@ def quantity_to_boq(imp: DesignImport) -> Dict[str, object]:
                       "unit": "m2", "quantity": 2.0 * wall_length * _height_of(imp),
                       "basis": "panjang × tinggi × 2 sisi"})
 
+    roof = getattr(imp, "roof", None)
+    if roof:
+        lines.append({"code": "BOQ-ATAP", "description": "Penutup atap (luas miring)",
+                      "unit": "m2", "quantity": roof["slope_area_m2"],
+                      "basis": (f"tapak {roof['width_mm'] / 1000:g}×"
+                                f"{roof['length_mm'] / 1000:g} m, kemiringan "
+                                f"{roof['pitch_deg']:g}°, overhang "
+                                f"{roof['overhang_mm']:g} mm")})
+        lines.append({"code": "BOQ-RANGKA-ATAP", "description": "Rangka atap (luas tapak)",
+                      "unit": "m2", "quantity": roof["plan_area_m2"],
+                      "basis": "luas tapak termasuk overhang"})
+
+    rebar = getattr(imp, "rebar", None)
+    if rebar:
+        lines.append({"code": "BOQ-BESI", "description": "Pembesian pelat",
+                      "unit": "kg", "quantity": rebar["total_kg"],
+                      "basis": (f"D{rebar['diameter_mm']:g}-"
+                                f"{rebar['spacing_mm']:g} dua arah, "
+                                f"{rebar['kg_per_m2']:g} kg/m² × "
+                                f"{rebar['area_m2']:g} m²; lewatan tidak "
+                                "dihitung")})
+
+    stair = getattr(imp, "stair", None)
+    if stair:
+        lines.append({"code": "BOQ-TANGGA", "description": "Tangga beton (volume badan)",
+                      "unit": "m3", "quantity": stair["volume_m3"],
+                      "basis": (f"{stair['risers']} riser × "
+                                f"{stair['riser_height_mm']:g} mm; volume = "
+                                "panjang datar × lebar × tebal rata-rata")})
+
     skipped = [{
         "reason": u.get("reason"),
         "length_mm": u.get("length_mm"),
@@ -990,13 +1568,18 @@ def quantity_to_boq(imp: DesignImport) -> Dict[str, object]:
     return {
         "wall_length_m": wall_length,
         "wall_volume_m3": wall_volume,
+        "wall_volume_gross_m3": wall_gross_volume,
+        "opening_area_m2": opening_area,
+        "openings_counted": len(openings_by_wall),
+        "openings_uncounted": len(getattr(imp, "openings_unplaced", []) or []),
         "slab_area_m2": slab_area,
-        "wall_height_m": _height_of(imp),
+        "wall_height_m": height_m,
         "lines": lines,
         "skipped_walls": skipped,
         "space_count": len(imp.spaces),
         "rule": ("Volume hanya dari geometri terbaca. Dinding tanpa ketebalan "
-                 "TIDAK dihitung dan dilaporkan di skipped_walls."),
+                 "TIDAK dihitung dan dilaporkan di skipped_walls. Luas bukaan "
+                 "dikurangkan hanya bila ukurannya terukur dari geometri blok."),
     }
 
 
@@ -1061,6 +1644,12 @@ def rab_from_import(imp: DesignImport, *, items: Sequence["ahsp.AhspItem"],
                 keyword = "BETON"
             elif key == "dinding":
                 keyword = "DINDING"
+            elif key in ("atap", "rangka-atap"):
+                keyword = "ATAP"
+            elif key == "tangga":
+                keyword = "TANGGA"
+            elif key == "besi":
+                keyword = "BESI"
             else:
                 keyword = "PLESTER"
             idx = _find(keyword, str(line["unit"]))

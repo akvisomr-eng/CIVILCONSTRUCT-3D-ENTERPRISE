@@ -381,7 +381,12 @@ console.log("\n[14] Impor Desain Lantai (#31) — DXF → BOQ → RAB");
     await sleep(500);
     const t0 = text();
     check("layar impor desain terbuka", /Impor Desain Lantai/.test(t0));
-    check("layar menyatakan .dwg tidak dibaca", /dwg tidak dapat dibaca|DWG belum|\.dwg/i.test(t0));
+    // .dwg kini DIBACA lewat fungsi terpisah; layar harus menyatakannya —
+    // menyembunyikan dukungan baru sama menyesatkannya dengan mengklaimnya
+    // sebelum ada.
+    check("layar menyatakan dukungan .dwg (R13–R2018)", /DWG R13–R2018/.test(t0));
+    check("layar menyatakan bukaan dipotong hanya bila terukur",
+      /bukaan dipotong|Bukaan dipotong|terukur/i.test(t0));
 
     // DXF nyata: 5×4 m, satuan mm, satu ruang berlabel.
     const dxf = [
@@ -418,6 +423,26 @@ console.log("\n[14] Impor Desain Lantai (#31) — DXF → BOQ → RAB");
       check("luas lantai 20 m² muncul", /20,00\s*m²/.test(t1));
       check("satuan terbaca dilaporkan", /milimeter/.test(t1));
       check("BOQ terisi", /BOQ-LANTAI/.test(t1));
+
+      // Kemiringan atap: satu-satunya masukan yang membuat atap dihitung.
+      const pitch = doc.querySelector('[aria-label="Kemiringan atap"]');
+      check("kolom kemiringan atap tersedia", !!pitch);
+      if (pitch) {
+        const setter2 = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+        setter2.call(pitch, "30");
+        pitch.dispatchEvent(new window.Event("input", { bubbles: true }));
+        await sleep(120);
+        const a2 = [...doc.querySelectorAll("button")].find((b) => /Analisa denah/.test(b.textContent));
+        if (a2) {
+          a2.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+          await sleep(2200);
+          const t3 = text();
+          // tapak 5×4 m, kemiringan 30°, overhang 600 mm bawaan:
+          // (5+1,2)×(4+1,2) = 32,24 m² tapak → 37,227 m² miring.
+          check("atap dihitung saat kemiringan diisi", /Atap pelana dari tapak/.test(t3));
+          check("luas miring atap muncul", /37,2/.test(t3));
+        }
+      }
 
       // RAB tanpa master harus menolak, bukan mengarang harga
       const rabBtn = [...doc.querySelectorAll("button")].find((b) => /Hitung RAB/.test(b.textContent));

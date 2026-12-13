@@ -21,6 +21,7 @@ import { Canvas } from "@react-three/fiber";
 import { Grid, OrbitControls, Environment } from "@react-three/drei";
 import {
   api,
+  HttpError,
   type DesignAnalyseResult,
   type DesignModel3D,
   type DesignRabResult,
@@ -129,9 +130,18 @@ function Building3D({ model }: { model: DesignModel3D }) {
 export default function DesignImportWorkspace({ log }: Props) {
   const [text, setText] = useState("");
   const [fileName, setFileName] = useState<string | null>(null);
+  // "dxf" | "dwg" — menentukan rute server mana yang dipanggil. Berkas DWG
+  // dikirim base64; berkas besar diunggah ke Storage lalu dikirim sebagai path.
+  const [format, setFormat] = useState<"dxf" | "dwg">("dxf");
+  const [dwgBase64, setDwgBase64] = useState<string>("");
+  const [dwgHint, setDwgHint] = useState<Record<string, unknown> | null>(null);
   const [thickness, setThickness] = useState<string>("");
   const [height, setHeight] = useState<string>("3000");
   const [units, setUnits] = useState<string>("");
+  const [pitch, setPitch] = useState<string>("");
+  const [overhang, setOverhang] = useState<string>("600");
+  const [roofKind, setRoofKind] = useState<string>("gable");
+  const [dwgPath, setDwgPath] = useState<string>("");
 
   const [analysis, setAnalysis] = useState<DesignAnalyseResult | null>(null);
   const [model3d, setModel3d] = useState<DesignModel3D | null>(null);
@@ -146,20 +156,74 @@ export default function DesignImportWorkspace({ log }: Props) {
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  // Parameter yang SAMA untuk DXF dan DWG: perilaku kedua format harus
+  // identik, kalau tidak hasilnya berbeda hanya karena format berkasnya.
   const params = useMemo(() => {
-    const p: Record<string, unknown> = { dxf: text };
+    const p: Record<string, unknown> = {};
     if (thickness.trim()) p.wall_thickness_mm = Number(thickness);
     if (height.trim()) p.wall_height_mm = Number(height);
     if (units.trim()) p.units = units.trim();
+    if (pitch.trim()) p.roof_pitch_deg = Number(pitch);
+    if (overhang.trim()) p.roof_overhang_mm = Number(overhang);
     return p;
-  }, [text, thickness, height, units]);
+  }, [thickness, height, units, pitch, overhang, roofKind]);
+
+  /** Badan permintaan sesuai format berkas yang sedang dimuat. */
+  const payload = useMemo(() => {
+    if (format === "dwg") {
+      return dwgPath.trim()
+        ? { ...params, path: dwgPath.trim() }
+        : { ...params, content_base64: dwgBase64 };
+    }
+    return { ...params, dxf: text };
+  }, [format, params, text, dwgBase64, dwgPath]);
+
+  // Berkas besar (> 4 MB) dikirim lewat Storage: base64 di dalam JSON
+  // membengkak ~33% dan Vercel membatasi ukuran body. Berkas kecil cukup
+  // base64 — satu perjalanan, tanpa artefak yang tertinggal di Storage.
+  const DWG_INLINE_MAX = 4 * 1024 * 1024;
 
   const onFile = async (f: File) => {
-    setError(null);
+    setError(null); setDwgHint(null);
     if (/\.dwg$/i.test(f.name)) {
-      const msg = ".dwg adalah format biner yang tidak dapat dibaca. Simpan ulang sebagai DXF ASCII dari AutoCAD/LibreCAD.";
-      setError(msg); log("err", msg); return;
+      setFormat("dwg");
+      const buf = await f.arrayBuffer();
+      const bytes = new Uint8Array(buf);
+      if (bytes.length > DWG_INLINE_MAX) {
+        setBusy("upload");
+        try {
+          // base64 bertahap: spread argumen pada array besar melempar
+          // RangeError (stack), jadi dikonversi per potongan.
+          let bin = "";
+          const CHUNK = 0x8000;
+          for (let i = 0; i < bytes.length; i += CHUNK) {
+            bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+          }
+          const b64 = btoa(bin);
+          const up = await api.designUpload({
+            name: f.name, content_base64: b64, kind: "dwg",
+          });
+          setDwgPath(up.path); setDwgBase64("");
+          setFileName(f.name);
+          log("ok", `${f.name} diunggah ke penyimpanan (${(up.bytes / 1024).toFixed(0)} kB, sha256 ${up.sha256.slice(0, 12)}…).`);
+        } catch (e) {
+          setDwgPath(""); setFileName(null);
+          setError((e as Error).message);
+          log("err", `Unggah DWG gagal: ${(e as Error).message}`);
+        } finally { setBusy(null); }
+        return;
+      }
+      let bin = "";
+      const CHUNK = 0x8000;
+      for (let i = 0; i < bytes.length; i += CHUNK) {
+        bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
+      }
+      setDwgBase64(btoa(bin)); setDwgPath(""); setText("");
+      setFileName(f.name);
+      log("info", `DWG dimuat: ${f.name} (${(bytes.length / 1024).toFixed(0)} kB, base64).`);
+      return;
     }
+    setFormat("dxf"); setDwgBase64(""); setDwgPath("");
     const raw = await f.text();
     setText(raw); setFileName(f.name);
     log("info", `Berkas dimuat: ${f.name} (${(raw.length / 1024).toFixed(0)} kB).`);
@@ -168,7 +232,8 @@ export default function DesignImportWorkspace({ log }: Props) {
   const runAnalyse = async () => {
     setBusy("analyse"); setError(null); setRab(null);
     try {
-      const res = await api.designAnalyse(params);
+      const call = format === "dwg" ? api.dwgAnalyse : api.designAnalyse;
+      const res = await call(payload);
       setAnalysis(res);
       log("ok", `Denah terbaca: ${res.spaces.length} ruang, satuan ${res.units.name}.`);
       if (res.walls_without_thickness.length) {
@@ -179,6 +244,10 @@ export default function DesignImportWorkspace({ log }: Props) {
       }
     } catch (e) {
       setAnalysis(null);
+      // 400 karena satuan tidak dinyatakan membawa `hint` berisi usulan.
+      // Usulan itu DITAMPILKAN, tidak diterapkan diam-diam — pengguna yang
+      // memilih, karena berkas yang sama bisa sah dalam beberapa satuan.
+      if (e instanceof HttpError && e.hint) setDwgHint(e.hint);
       setError((e as Error).message);
       log("err", `Analisa gagal: ${(e as Error).message}`);
     } finally { setBusy(null); }
@@ -187,7 +256,8 @@ export default function DesignImportWorkspace({ log }: Props) {
   const run3d = async () => {
     setBusy("3d"); setError(null);
     try {
-      const res = await api.designModel3d(params);
+      const call = format === "dwg" ? api.dwgModel3d : api.designModel3d;
+      const res = await call(payload);
       setModel3d(res);
       log("ok", `Model 3D: ${res.walls.length} dinding, ${res.slabs.length} pelat.`);
     } catch (e) {
@@ -228,8 +298,9 @@ export default function DesignImportWorkspace({ log }: Props) {
     setBusy("rab"); setError(null);
     try {
       if (!master || !demoItems) throw new Error("Muat master harga lebih dulu — server tidak mengarang harga.");
-      const res = await api.designRab({
-        ...params,
+      const call = format === "dwg" ? api.dwgRab : api.designRab;
+      const res = await call({
+        ...payload,
         master: master as unknown as Record<string, unknown>,
         items: demoItems,
         overhead_pct: Number(overhead) || 0,
@@ -250,27 +321,38 @@ export default function DesignImportWorkspace({ log }: Props) {
   return (
     <div>
       <div className="ws-head">
-        <h2>Impor Desain Lantai — DXF → 3D → BOQ → RAB</h2>
-        <span className="badge warn">DWG belum</span>
-        <span className="badge">DXF ASCII</span>
+        <h2>Impor Desain Lantai — DXF/DWG → 3D → BOQ → RAB</h2>
+        <span className="badge ok">DXF ASCII</span>
+        <span className="badge ok">DWG R13–R2018</span>
         <div className="grow" />
         {fileName && <span className="small muted mono">{fileName}</span>}
       </div>
 
       <div className="note small" style={{ marginBottom: 12 }}>
-        Berkas <b>DXF ASCII</b> dibaca di server: satuan dari <code>$INSUNITS</code>, blok dan
-        INSERT (termasuk larik), garis dinding, lalu ruang tertutup dirangkai dan diberi nama
-        dari teks di dalamnya. Semua angka di layar berasal dari respons server.
-        <b> Berkas .dwg tidak dapat dibaca</b> — format itu biner dan tertutup; simpan ulang
-        sebagai DXF dari AutoCAD/LibreCAD. Itu batas yang dinyatakan, bukan fitur yang disembunyikan.
+        <b>DXF ASCII</b> dan <b>DWG (R13–R2018)</b> dibaca di server dengan satu mesin yang sama:
+        satuan dari header, blok dan INSERT (termasuk larik), garis dinding, lalu ruang tertutup
+        dirangkai dan diberi nama dari teks di dalamnya. Semua angka di layar berasal dari
+        respons server. DWG dibaca oleh fungsi terpisah (<code>api/dwg.py</code>) supaya rute lain
+        tidak menanggung waktu muat pembaca biner.
+        <br />
+        <b>Yang dipotong dan yang tidak:</b> bukaan pintu/jendela dipotong dari luas dinding
+        <i>hanya bila ukurannya terukur dari geometri blok</i>; atap dihitung hanya bila Anda
+        mengisi kemiringannya; besi hanya bila denah menulis notasi seperti <code>D13-150</code>.
+        Yang tidak terbaca dilaporkan, tidak dikarang.
       </div>
 
       <div className="row wrap" style={{ gap: 10, marginBottom: 10 }}>
         <button className="btn" onClick={() => fileRef.current?.click()}>
-          {busy === "read" ? "Membaca…" : "Pilih berkas .dxf"}
+          {busy === "upload" ? "Mengunggah…" : "Pilih berkas .dxf / .dwg"}
         </button>
-        <input ref={fileRef} type="file" accept=".dxf,text/plain" style={{ display: "none" }}
-          onChange={(e) => { const f = e.target.files?.[0]; if (f) void onFile(f); }} />
+        <input ref={fileRef} type="file" accept=".dxf,.dwg,text/plain"
+          style={{ display: "none" }}
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            if (f) void onFile(f);
+            // nilainya direset agar berkas yang sama dapat dipilih ulang
+            e.target.value = "";
+          }} />
         <a className="btn" href={api.designSampleUrl()} download="contoh-denah-3-ruang.dxf">
           Unduh contoh .dxf
         </a>
@@ -283,6 +365,19 @@ export default function DesignImportWorkspace({ log }: Props) {
           <label>Tinggi dinding (mm)</label>
           <input value={height} aria-label="Tinggi dinding"
             onChange={(e) => setHeight(e.target.value)} />
+        </div>
+        <div className="field" style={{ margin: 0, width: 130 }}>
+          <label>Kemiringan atap (°)</label>
+          <input value={pitch} placeholder="tanpa atap" aria-label="Kemiringan atap"
+            onChange={(e) => setPitch(e.target.value)} />
+        </div>
+        <div className="field" style={{ margin: 0, width: 110 }}>
+          <label>Bentuk atap</label>
+          <select value={roofKind} aria-label="Bentuk atap"
+            onChange={(e) => setRoofKind(e.target.value)}>
+            <option value="gable">pelana</option>
+            <option value="flat">datar</option>
+          </select>
         </div>
         <div className="field" style={{ margin: 0, width: 110 }}>
           <label>Satuan</label>
@@ -306,6 +401,30 @@ export default function DesignImportWorkspace({ log }: Props) {
           rows={4} spellCheck={false} aria-label="Isi DXF"
           placeholder="0&#10;SECTION&#10;2&#10;HEADER…" />
       </div>
+
+      {dwgHint?.usulan ? (
+        <div className="note small" style={{ marginBottom: 12 }}>
+          <b>Berkas ini tidak menyatakan satuannya.</b>{" "}
+          {String(dwgHint.alasan ?? "")}{" "}
+          {Array.isArray(dwgHint.kandidat) && (
+            <>
+              Pilih yang benar:{" "}
+              {(dwgHint.kandidat as { satuan: string; bentang_m: number }[]).map((k) => (
+                <button key={k.satuan} className="btn sm" style={{ marginRight: 6 }}
+                  onClick={() => {
+                    setUnits(k.satuan);
+                    setDwgHint(null);
+                    log("info", `Satuan ${k.satuan} dipilih untuk berkas ini — jalankan analisa lagi.`);
+                  }}>
+                  {k.satuan} ({fmt(k.bentang_m, 2)} m)
+                </button>
+              ))}
+            </>
+          )}
+          Satuan tidak pernah diterapkan otomatis: denah 8 m terbaca 8000 dalam mm dan 8 dalam
+          meter, dan keduanya sah.
+        </div>
+      ) : null}
 
       {error && (
         <div className="note small" style={{ marginBottom: 12, borderColor: "var(--bad)", color: "var(--bad)" }}>
@@ -334,7 +453,68 @@ export default function DesignImportWorkspace({ log }: Props) {
             <div className="kv"><div className="k">Rangkaian terbuka</div>
               <div className="v mono" style={{ color: analysis.open_chains.length ? "var(--warn)" : undefined }}>
                 {analysis.open_chains.length}</div></div>
+            <div className="kv"><div className="k">Bukaan dipotong</div>
+              <div className="v mono">{analysis.openings?.length ?? 0}</div></div>
+            <div className="kv"><div className="k">Atap</div>
+              <div className="v mono">{analysis.roof ? `${fmt(analysis.roof.slope_area_m2)} m²` : "—"}</div></div>
+            <div className="kv"><div className="k">Pembesian</div>
+              <div className="v mono">{analysis.rebar ? `${fmt(analysis.rebar.total_kg, 1)} kg` : "—"}</div></div>
           </div>
+
+          {(analysis.openings?.length || analysis.openings_unplaced?.length ||
+            analysis.roof || analysis.stair || analysis.rebar) && (
+            <div className="note small" style={{ marginBottom: 12 }}>
+              <b>Yang ikut dihitung.</b>{" "}
+              {analysis.openings?.length ? (
+                <>
+                  {analysis.openings.length} bukaan dipotong dari luas dinding
+                  {analysis.boq.wall_volume_gross_m3 !== undefined && (
+                    <> — volume bruto {fmt(analysis.boq.wall_volume_gross_m3, 3)} m³, bersih{" "}
+                      {fmt(analysis.boq.wall_volume_m3, 3)} m³, selisih bukaan{" "}
+                      {fmt(analysis.boq.opening_area_m2 ?? 0)} m² × tebal</>
+                  )}
+                  {": "}{analysis.openings.slice(0, 4).map((o) => (
+                    <span key={`${o.block}-${o.offset_mm}`} className="mono">
+                      {o.kind === "door" ? "pintu" : "jendela"} {fmt(o.width_mm, 0)}×
+                      {fmt(o.height_mm, 0)} mm;{" "}
+                    </span>
+                  ))}.
+                </>
+              ) : null}{" "}
+              {analysis.openings_unplaced?.length ? (
+                <span style={{ color: "var(--warn)" }}>
+                  {analysis.openings_unplaced.length} blok bukaan TIDAK dipotong karena ukurannya
+                  tidak terukur atau tidak menempel dinding ({analysis.openings_unplaced[0]?.reason}
+                  {analysis.openings_unplaced.length > 1 ? "; …" : ""}). Luas dinding tetap utuh
+                  untuk bagian itu — lebih baik kelebihan yang terlihat daripada kekurangan yang tersembunyi.
+                </span>
+              ) : null}{" "}
+              {analysis.roof ? (
+                <>
+                  Atap {analysis.roof.kind === "gable" ? "pelana" : "datar"} dari tapak{" "}
+                  {fmt(analysis.roof.width_mm / 1000, 2)}×{fmt(analysis.roof.length_mm / 1000, 2)} m,
+                  kemiringan {analysis.roof.pitch_deg}°, luas miring{" "}
+                  {fmt(analysis.roof.slope_area_m2)} m².
+                </>
+              ) : null}{" "}
+              {analysis.stair ? (
+                <>
+                  Tangga {analysis.stair.risers} riser ({fmt(analysis.stair.riser_height_mm)} mm),
+                  tanjakan {fmt(analysis.stair.tread_depth_mm)} mm —{" "}
+                  {analysis.stair.comfortable ? "dalam rentang nyaman" : (
+                    <span style={{ color: "var(--warn)" }}>DI LUAR rentang nyaman 150–190/250–320 mm</span>
+                  )}, volume {fmt(analysis.stair.volume_m3, 3)} m³.
+                </>
+              ) : null}{" "}
+              {analysis.rebar ? (
+                <>
+                  Besi D{analysis.rebar.diameter_mm}-{analysis.rebar.spacing_mm} dua arah:{" "}
+                  {fmt(analysis.rebar.kg_per_m2, 2)} kg/m² × {fmt(analysis.rebar.area_m2)} m² ={" "}
+                  {fmt(analysis.rebar.total_kg, 1)} kg (lewatan tidak dihitung).
+                </>
+              ) : null}
+            </div>
+          )}
 
           {analysis.spaces.length > 0 && (
             <table className="table" style={{ marginBottom: 12 }}>
@@ -489,11 +669,15 @@ export default function DesignImportWorkspace({ log }: Props) {
       )}
 
       <div className="note small" style={{ marginTop: 12 }}>
-        <b>Batas modul:</b> yang dibaca adalah DXF <b>ASCII</b>; .dwg dan DXF biner ditolak dengan
-        pesan, bukan ditebak. Bukaan (pintu/jendela) belum dipotong dari luas dinding — blok pintu
-        dikenali tetapi konvensi lapisannya tidak standar, sehingga memotongnya akan mengarang
-        pengurangan. Volume pelat memakai tebal yang Anda isi. Atap, tangga, dan pembesian belum
-        diambil dari gambar. Untuk .dwg, ekspor dulu dari CAD.
+        <b>Batas yang masih ada, dinyatakan apa adanya:</b> DXF biner dan DWG di luar R13–R2018
+        tetap ditolak dengan pesan, bukan ditebak. Bukaan dipotong <b>hanya</b> bila geometri
+        bloknya terukur — blok tanpa geometri (atau yang jauh dari dinding) dilaporkan dan tidak
+        memotong apa pun. Atap memakai kotak pembatas ruang, jadi bentuk atap yang tidak persegi
+        (L, U, pelana bersusun) belum diikuti konturnya. Tangga hanya dibaca dari teks yang
+        menyebut jumlah riser; tangga yang hanya digambar sebagai garis tidak dikenali. Pembesian
+        hanya dari notasi <code>D13-150</code>; lewatan, bekisting, dan rusuk tangga tidak
+        dihitung. Tulangan balok/kolom belum diambil karena denah tidak memuatnya. Volume pelat
+        memakai tebal yang Anda isi.
       </div>
     </div>
   );

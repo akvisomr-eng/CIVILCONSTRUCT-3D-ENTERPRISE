@@ -416,3 +416,81 @@ def create_price_version(
     out = _request("POST", PRICE_TABLE, body=row,
                    extra={"Prefer": "return=representation"})
     return _price_summary((out or [row])[0])
+
+# ---------------------------------------------------------------------------
+# Supabase Storage — berkas desain biner (DWG)
+# ---------------------------------------------------------------------------
+#: Bucket privat untuk berkas desain. Berkas TIDAK publik: tautan unduhan
+#: hanya berlaku sementara, dan pemiliknya tetap organisasi.
+DESIGN_BUCKET = "desain"
+
+
+def design_upload_path(organization_id: str, name: str, digest: str,
+                       suffix: str) -> str:
+    """Susun kunci objek yang aman dan deterministik.
+
+    Nama asli TIDAK dipakai apa adanya: ia dapat berisi spasi, garis miring,
+    atau unicode yang membingungkan penyimpanan objek dan membuat dua berkas
+    berbeda saling menimpa. Yang dipakai adalah organisasi + sidik isi.
+    """
+    import re
+
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "-", (name or "berkas")).strip("-")[:60]
+    org = re.sub(r"[^A-Za-z0-9._-]+", "-", (organization_id or "anon"))[:40]
+    return f"{org}/{digest[:32]}-{safe or 'berkas'}.{suffix.lstrip('.') or 'bin'}"
+
+
+def storage_put(path: str, data: bytes, content_type: str = "application/octet-stream",
+                *, upsert: bool = True) -> Dict[str, Any]:
+    """Unggah objek ke bucket desain. Mengembalikan metadata ringkas."""
+    url, key = _cfg()
+    if not url or not key:
+        raise RuntimeError("Supabase belum dikonfigurasi (SUPABASE_URL / SUPABASE_ANON_KEY)")
+
+    headers = _headers(key)
+    headers.update({
+        "Content-Type": content_type,
+        "x-upsert": "true" if upsert else "false",
+    })
+    target = f"{url}/storage/v1/object/{DESIGN_BUCKET}/{urllib.parse.quote(path)}"
+    req = urllib.request.Request(target, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read().decode("utf-8")
+            return {"path": path, "bytes": len(data),
+                    "response": json.loads(raw) if raw.strip() else None}
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:300]
+        raise RuntimeError(f"Unggah ke Storage gagal ({e.code}): {detail}") from e
+    except OSError as e:
+        raise RuntimeError(f"Koneksi Storage terputus: {e}") from e
+
+
+def storage_signed_url(path: str, expires_seconds: int = 600) -> Optional[str]:
+    """Tautan unduhan sementara. Bucket privat; tautan ini yang membuka akses."""
+    url, key = _cfg()
+    if not url or not key:
+        return None
+    headers = _headers(key)
+    headers["Content-Type"] = "application/json"
+    body = json.dumps({"expiresIn": int(expires_seconds)}).encode()
+    target = f"{url}/storage/v1/object/sign/{DESIGN_BUCKET}/{urllib.parse.quote(path)}"
+    req = urllib.request.Request(target, data=body, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            payload = json.loads(resp.read().decode("utf-8") or "{}")
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
+        return None
+    signed = payload.get("signedURL") or payload.get("signedUrl")
+    if not signed:
+        return None
+    return f"{url}/storage/v1{signed}" if signed.startswith("/") else signed
+
+
+def storage_info() -> Dict[str, Any]:
+    """Status Storage untuk /api/health — jujur bila belum siap."""
+    url, key = _cfg()
+    if not url or not key:
+        return {"bucket": DESIGN_BUCKET, "status": "belum dikonfigurasi"}
+    return {"bucket": DESIGN_BUCKET, "status": "ok", "privat": True}
+

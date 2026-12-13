@@ -8,9 +8,18 @@
     "api/index.py": {
       "maxDuration": 60,
       "includeFiles": "api/_lib/**"
+    },
+    "api/dwg.py": {
+      "maxDuration": 60,
+      "includeFiles": "api/_lib/**",
+      "memory": 1024
     }
   },
   "rewrites": [
+    {
+      "source": "/api/design/dwg/(.*)",
+      "destination": "/api/dwg"
+    },
     {
       "source": "/api/(.*)",
       "destination": "/api/index"

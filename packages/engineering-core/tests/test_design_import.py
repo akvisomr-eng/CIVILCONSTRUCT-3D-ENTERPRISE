@@ -368,3 +368,345 @@ def test_polyline_tertutup_dibaca_sebagai_ruang():
     imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=120)
     assert len(imp.spaces) == 1
     assert imp.spaces[0].area_m2 == pytest.approx(6.0, rel=1e-9)
+
+
+# ---------------------------------------------------------------------------
+# Bukaan pintu/jendela — dipotong dari luas dinding
+# ---------------------------------------------------------------------------
+def _dxf_with_door() -> str:
+    """Ruang 5×4 m dengan satu pintu 900×2100 di tengah dinding selatan.
+
+    Blok 'PINTU-900' digambar sebagai persegi 900 × 2100, sehingga ukurannya
+    dapat diverifikasi dari geometri — bukan dari nama blok.
+    """
+    blok = "\n".join([
+        "0", "BLOCK", "2", "PINTU-900", "10", "0", "20", "0",
+        "0", "LWPOLYLINE", "8", "PINTU", "90", "4", "70", "1",
+        "10", "0", "20", "0", "10", "900", "20", "0",
+        "10", "900", "20", "2100", "10", "0", "20", "2100",
+        "0", "ENDBLK",
+    ])
+    body = "\n".join([
+        _room(0, 0, 5000, 4000),
+        blok,
+        "0", "INSERT", "8", "PINTU", "2", "PINTU-900",
+        "10", "2500", "20", "0",
+    ])
+    return _dxf(body)
+
+
+def test_pintu_dipotong_dari_luas_dinding():
+    """Dinding 5 m × 3 m × 0,15 m, dikurangi pintu 0,9 × 2,1 m."""
+    imp, _ = di.analyse_dxf(_dxf_with_door(), wall_thickness_mm=150,
+                            wall_height_mm=3000)
+    assert len(imp.openings) == 1
+    op = imp.openings[0]
+    assert op["kind"] == "door"
+    assert op["width_mm"] == pytest.approx(900.0)
+    assert op["height_mm"] == pytest.approx(2100.0)
+
+    boq = di.quantity_to_boq(imp)
+    # dinding selatan: 5 m × 3 m × 0,15 = 2,25 m³ dikurangi 0,9×2,1×0,15 = 0,2835
+    assert boq["opening_area_m2"] == pytest.approx(1.89)
+    selisih = boq["wall_volume_gross_m3"] - boq["wall_volume_m3"]
+    assert selisih == pytest.approx(1.89 * 0.15)
+
+
+def test_bukaan_tanpa_ukuran_tidak_dipotong():
+    """Blok pintu tanpa geometri terukur: tidak dipotong, dilaporkan."""
+    body = "\n".join([
+        _room(0, 0, 5000, 4000),
+        "0", "BLOCK", "2", "PINTU", "10", "0", "20", "0", "0", "ENDBLK",
+        "0", "INSERT", "8", "PINTU", "2", "PINTU", "10", "2500", "20", "0",
+    ])
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150)
+    assert imp.openings == []
+    assert imp.openings_unplaced
+    boq = di.quantity_to_boq(imp)
+    assert boq["opening_area_m2"] == 0.0
+    assert boq["wall_volume_m3"] == pytest.approx(boq["wall_volume_gross_m3"])
+
+
+def test_bukaan_jauh_dari_dinding_tidak_dipaksa():
+    """INSERT pintu di tengah ruang bukan bukaan dinding — jangan dipotong."""
+    body = "\n".join([
+        _room(0, 0, 5000, 4000),
+        "0", "BLOCK", "2", "PINTU-900", "10", "0", "20", "0",
+        "0", "LWPOLYLINE", "8", "PINTU", "90", "4", "70", "1",
+        "10", "0", "20", "0", "10", "900", "20", "0",
+        "10", "900", "20", "2100", "10", "0", "20", "2100",
+        "0", "ENDBLK",
+        "0", "INSERT", "2", "PINTU-900", "10", "2500", "20", "2000",
+    ])
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150)
+    assert imp.openings == []
+    assert imp.openings_unplaced
+    assert "tidak menempel" in str(imp.openings_unplaced[0]["reason"])
+
+
+def test_bukaan_lebih_lebar_dari_dinding_dilaporkan():
+    body = "\n".join([
+        _room(0, 0, 2000, 2000),
+        "0", "BLOCK", "2", "PINTU-3000", "10", "0", "20", "0",
+        "0", "LWPOLYLINE", "8", "PINTU", "90", "4", "70", "1",
+        "10", "0", "20", "0", "10", "3000", "20", "0",
+        "10", "3000", "20", "2100", "10", "0", "20", "2100",
+        "0", "ENDBLK",
+        "0", "INSERT", "2", "PINTU-3000", "10", "1000", "20", "0",
+    ])
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150)
+    assert imp.openings == []
+    assert any("melebihi panjang dinding" in str(u["reason"])
+               for u in imp.openings_unplaced)
+
+
+def test_ukuran_bukaan_diukur_bukan_dari_nama_blok():
+    """Blok bernama PINTU-600 tetapi geometrinya 900 mm → yang dipakai 900."""
+    body = "\n".join([
+        _room(0, 0, 5000, 4000),
+        "0", "BLOCK", "2", "PINTU-600", "10", "0", "20", "0",
+        "0", "LWPOLYLINE", "8", "PINTU", "90", "4", "70", "1",
+        "10", "0", "20", "0", "10", "900", "20", "0",
+        "10", "900", "20", "2100", "10", "0", "20", "2100",
+        "0", "ENDBLK",
+        "0", "INSERT", "2", "PINTU-600", "10", "2500", "20", "0",
+    ])
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150)
+    assert imp.openings[0]["width_mm"] == pytest.approx(900.0)
+
+
+def test_jendela_dikenali_sebagai_jendela():
+    body = "\n".join([
+        _room(0, 0, 5000, 4000),
+        "0", "BLOCK", "2", "JENDELA-1200", "10", "0", "20", "0",
+        "0", "LWPOLYLINE", "8", "JENDELA", "90", "4", "70", "1",
+        "10", "0", "20", "0", "10", "1200", "20", "0",
+        "10", "1200", "20", "1500", "10", "0", "20", "1500",
+        "0", "ENDBLK",
+        "0", "INSERT", "2", "JENDELA-1200", "10", "2500", "20", "4000",
+    ])
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150)
+    assert imp.openings and imp.openings[0]["kind"] == "window"
+
+
+# ---------------------------------------------------------------------------
+# Atap & tangga dari denah
+# ---------------------------------------------------------------------------
+def test_atap_dari_tapak_bangunan():
+    """Ruang 10×8 m, kemiringan 30°: luas miring = tapak / cos(30°)."""
+    body = _room(0, 0, 10000, 8000)
+    imp, model = di.analyse_dxf(_dxf(body), wall_thickness_mm=150,
+                                roof_pitch_deg=30, roof_overhang_mm=0)
+    assert imp.roof is not None
+    assert imp.roof["plan_area_m2"] == pytest.approx(80.0)
+    assert imp.roof["slope_area_m2"] == pytest.approx(80.0 / math.cos(math.radians(30)), rel=1e-6)
+
+
+def test_atap_tidak_dibuat_tanpa_ruang():
+    """Denah tanpa ruang tertutup tidak boleh menghasilkan atap karangan."""
+    imp, _ = di.analyse_dxf(_dxf(_line(0, 0, 1000, 0)), wall_thickness_mm=150,
+                            roof_pitch_deg=30)
+    assert imp.roof is None
+    # dinding tetap terhitung (satu garis = satu dinding); yang harus TIDAK ada
+    # hanyalah baris atap — mengarang atap di denah tanpa ruang berarti
+    # menambah luas genteng yang tidak pernah diminta.
+    codes = {l["code"] for l in di.quantity_to_boq(imp)["lines"]}
+    assert "BOQ-ATAP" not in codes and "BOQ-RANGKA-ATAP" not in codes
+
+
+def test_atap_tidak_dihitung_bila_tidak_diminta():
+    imp, _ = di.analyse_dxf(_dxf(_room(0, 0, 5000, 4000)), wall_thickness_mm=150)
+    assert imp.roof is None
+
+
+def test_kemiringan_atap_tidak_masuk_akal_ditolak():
+    with pytest.raises(di.DesignError):
+        di.roof_from_footprint(
+            [di.Space("A", [(0, 0), (1000, 0), (1000, 1000)], True, 1.0, 4.0, (0.5, 0.5))],
+            pitch_deg=95)
+
+
+def test_atap_masuk_boq():
+    imp, _ = di.analyse_dxf(_dxf(_room(0, 0, 10000, 8000)), wall_thickness_mm=150,
+                            roof_pitch_deg=30, roof_overhang_mm=0)
+    boq = di.quantity_to_boq(imp)
+    codes = {l["code"] for l in boq["lines"]}
+    assert "BOQ-ATAP" in codes and "BOQ-RANGKA-ATAP" in codes
+    atap = next(l for l in boq["lines"] if l["code"] == "BOQ-ATAP")
+    assert atap["quantity"] == pytest.approx(80.0 / math.cos(math.radians(30)), rel=1e-6)
+
+
+def test_tangga_dari_teks_riser():
+    """Teks 'TANGGA 18R' + tinggi lantai 3000 → riser 166,67 mm."""
+    body = _room(0, 0, 5000, 4000) + "\n" + _text(2500, 2000, "TANGGA 18R")
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150,
+                            wall_height_mm=3000)
+    assert imp.stair is not None
+    assert imp.stair["risers"] == 18
+    assert imp.stair["riser_height_mm"] == pytest.approx(166.67, abs=0.01)
+    assert imp.stair["comfortable"] is True
+
+
+def test_tangga_tanpa_teks_tidak_dikarang():
+    imp, _ = di.analyse_dxf(_dxf(_room(0, 0, 5000, 4000)), wall_thickness_mm=150)
+    assert imp.stair is None
+
+
+def test_tangga_riser_tidak_nyaman_dilaporkan():
+    """20 riser untuk 3000 mm = 150 mm (masih nyaman); 40 riser = 75 mm (tidak)."""
+    body = _room(0, 0, 5000, 4000) + "\n" + _text(2500, 2000, "TANGGA 40R")
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150, wall_height_mm=3000)
+    assert imp.stair is not None
+    assert imp.stair["risers"] == 40
+    assert imp.stair["comfortable"] is False
+
+
+def test_tangga_masuk_boq():
+    body = _room(0, 0, 5000, 4000) + "\n" + _text(2500, 2000, "TANGGA 18R")
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150, wall_height_mm=3000)
+    boq = di.quantity_to_boq(imp)
+    tangga = next(l for l in boq["lines"] if l["code"] == "BOQ-TANGGA")
+    # run = 17 × 300 = 5100 mm; 5,1 × 1,2 × 3,0 / 2 = 9,18 m³
+    assert tangga["quantity"] == pytest.approx(9.18, rel=1e-6)
+
+
+def test_rab_memakai_atap_dan_tangga_bila_ahsp_tersedia():
+    """BOQ atap/tangga dipetakan bila AHSP-nya ada; tanpa AHSP → dilaporkan."""
+    from cengine import ahsp
+
+    body = (_room(0, 0, 10000, 8000) + "\n"
+            + _text(5000, 4000, "TANGGA 18R"))
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150,
+                            wall_height_mm=3000, roof_pitch_deg=30)
+    rab = di.rab_from_import(
+        imp, items=ahsp.demo_ahsp(), master=ahsp.demo_master(),
+        mapping={"BOQ-LANTAI": "AHSP-BETON-K250"})
+    unmapped_codes = {u["boq_code"] for u in rab["unmapped"]}
+    # demo AHSP tidak punya ATAP/TANGGA → harus DILAPORKAN, bukan dibuang
+    assert "BOQ-ATAP" in unmapped_codes
+    assert "BOQ-TANGGA" in unmapped_codes
+    assert all(u["reason"] for u in rab["unmapped"])
+
+
+# ---------------------------------------------------------------------------
+# Satuan tidak dinyatakan: ditolak, TETAPI dengan usulan yang dapat dipilih
+# ---------------------------------------------------------------------------
+def test_satuan_hilang_menolak_dengan_usulan():
+    """$INSUNITS = 0 → tetap 400, tetapi kini membawa usulan yang beralasan."""
+    body = _room(0, 0, 8000, 6000)          # 8 × 6 m bila satuan mm
+    raw = _dxf(body, insunits=0)            # tanpa satuan, seperti DWG INSUNITS 0
+    with pytest.raises(di.UnitsMissing) as err:
+        di.read_dxf(raw)
+    hint = err.value.hint
+    assert hint["usulan"] == "mm"
+    assert hint["yakin"] is False            # 8 m juga wajar dalam satuan lain
+    assert any(k["satuan"] == "mm" for k in hint["kandidat"])
+    # usulan TIDAK diterapkan: tanpa units eksplisit, tetap gagal
+    with pytest.raises(di.UnitsMissing):
+        di.analyse_dxf(raw, wall_thickness_mm=150)
+
+
+def test_satuan_hilang_dapat_dilanjutkan_dengan_pilihan_pengguna():
+    body = _room(0, 0, 8000, 6000)
+    raw = _dxf(body, insunits=0)
+    imp, _ = di.analyse_dxf(raw, wall_thickness_mm=150, units="mm")
+    assert imp.units.name == "milimeter"
+    assert di.quantity_to_boq(imp)["slab_area_m2"] == pytest.approx(48.0)
+
+
+def test_usulan_satuan_hanya_satu_kandidat_dinyatakan_yakin():
+    """Bentang 2 m tidak mungkin dalam mm (2 mm); hanya 'm' yang wajar... """
+    g = di.guess_units(2)     # 2 mm / 2 m / 0,6 ft
+    # 2 unit: m → 2 m (wajar), ft → 0,61 m (di bawah 1 m), mm → 0,002 m
+    assert g["usulan"] == "m"
+    assert g["yakin"] is True
+
+
+def test_usulan_satuan_tanpa_geometri_tidak_mengarang():
+    g = di.guess_units(0)
+    assert g["usulan"] is None
+
+
+# ---------------------------------------------------------------------------
+# Ruang tanpa teks: dilaporkan, dan boleh dinamai pengguna
+# ---------------------------------------------------------------------------
+def test_ruang_tanpa_teks_dilaporkan_lengkap():
+    """Ruang tanpa teks tetap RUANG-01, tetapi kini dengan posisi yang jelas."""
+    imp, _ = di.analyse_dxf(_dxf(_room(0, 0, 5000, 4000)), wall_thickness_mm=150)
+    assert imp.spaces[0].named is False
+    assert imp.spaces[0].name == "RUANG-01"
+    rep = imp.stats["unnamed_spaces"]
+    assert len(rep) == 1
+    assert rep[0]["area_m2"] == pytest.approx(20.0)
+    assert rep[0]["centroid_m"] == pytest.approx([2.5, 2.0], abs=0.01)
+
+
+def test_ruang_tanpa_teks_dapat_dinamai_pengguna():
+    imp, _ = di.analyse_dxf(_dxf(_room(0, 0, 5000, 4000)),
+                            wall_thickness_mm=150, space_names=["Gudang"])
+    assert imp.spaces[0].name == "Gudang"
+    assert imp.spaces[0].named is True
+    assert imp.stats["unnamed_spaces"] == []
+
+
+def test_nama_pengguna_tidak_menimpa_nama_dari_gambar():
+    """Ruang yang sudah berteks mempertahankan namanya."""
+    body = _room(0, 0, 5000, 4000) + "\n" + _text(2500, 2000, "KAMAR TIDUR")
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150,
+                            space_names=["Gudang"])
+    assert imp.spaces[0].name == "KAMAR TIDUR"
+    assert imp.spaces[0].named is True
+
+
+# ---------------------------------------------------------------------------
+# Pembesian
+# ---------------------------------------------------------------------------
+def test_massa_besi_dari_rumus_bukan_hafalan():
+    """D10 = 0,617 kg/m dan D13 = 1,042 kg/m (rumus baja 7850 kg/m³)."""
+    assert di.rebar_unit_mass(10) == pytest.approx(0.6165, abs=1e-3)
+    assert di.rebar_unit_mass(13) == pytest.approx(1.0419, abs=1e-3)
+
+
+def test_notasi_tulangan_dibaca():
+    assert di.parse_rebar("BESI D13-150")["diameter_mm"] == 13
+    assert di.parse_rebar("TULANGAN Ø10 @200")["spacing_mm"] == 200
+    assert di.parse_rebar("D10-150") == di.parse_rebar("D10-150")
+
+
+def test_notasi_tak_jelas_tidak_dikarang():
+    assert di.parse_rebar("BESI") is None
+    assert di.parse_rebar("D13") is None          # tanpa jarak
+    assert di.parse_rebar("D99-150") is None      # diameter mustahil
+    assert di.parse_rebar("D13-5") is None        # jarak mustahil
+
+
+def test_berat_besi_pelat_dapat_dihitung_ulang():
+    spec = di.parse_rebar("D13-150")
+    r = di.rebar_from_area(36.0, spec)
+    # 36 m² × (1,0419/0,15) × 2 arah = 500,1 kg
+    assert r["total_kg"] == pytest.approx(500.1, abs=0.5)
+    assert r["kg_per_m2"] == pytest.approx(13.89, abs=0.01)
+
+
+def test_pembesian_masuk_boq_dan_rab():
+    body = (_room(0, 0, 6000, 6000) + "\n" + _text(3000, 3000, "BESI D13-150"))
+    imp, _ = di.analyse_dxf(_dxf(body), wall_thickness_mm=150)
+    assert imp.rebar is not None
+    boq = di.quantity_to_boq(imp)
+    besi = next(l for l in boq["lines"] if l["code"] == "BOQ-BESI")
+    assert besi["quantity"] == pytest.approx(36 * 2 * (1.0419 / 0.15), abs=0.5)
+
+    from cengine import ahsp
+
+    rab = di.rab_from_import(imp, items=ahsp.demo_ahsp(),
+                             master=ahsp.demo_master(),
+                             mapping={"BOQ-BESI": "AHSP-BESI"})
+    assert rab["grand_total"] > 0
+    assert any(m["boq_code"] == "BOQ-BESI" for m in rab["matched"])
+
+
+def test_tanpa_notasi_besi_tidak_ada_baris_pembesian():
+    imp, _ = di.analyse_dxf(_dxf(_room(0, 0, 5000, 4000)), wall_thickness_mm=150)
+    assert imp.rebar is None
+    assert not any(l["code"] == "BOQ-BESI"
+                   for l in di.quantity_to_boq(imp)["lines"])
