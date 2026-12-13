@@ -444,6 +444,21 @@ console.log("\n[14] Impor Desain Lantai (#31) — DXF → BOQ → RAB");
         }
       }
 
+      // Viewport 3D dimuat MALAS: three.js (~900 kB) tidak boleh masuk entry.
+      // Tombol ini satu-satunya jalan memuatnya, jadi ia yang harus diuji —
+      // memisahkan komponen tanpa pernah membukanya berarti memperbaiki
+      // ukuran bundel sambil mempertaruhkan fitur tanpa bukti.
+      const three3d = [...doc.querySelectorAll("button")].find((b) => /Bangun model 3D/.test(b.textContent));
+      check("tombol bangun model 3D ada", !!three3d);
+      if (three3d) {
+        three3d.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+        await sleep(4000);
+        const t3d = text();
+        check("model 3D terbangun setelah komponen dimuat malas",
+          /dinding dan \d+ pelat/.test(t3d));
+        check("catatan batas 3D ditampilkan", /Model 3D \(dinding/.test(t3d));
+      }
+
       // RAB tanpa master harus menolak, bukan mengarang harga
       const rabBtn = [...doc.querySelectorAll("button")].find((b) => /Hitung RAB/.test(b.textContent));
       check("tombol hitung RAB nonaktif tanpa master harga",
