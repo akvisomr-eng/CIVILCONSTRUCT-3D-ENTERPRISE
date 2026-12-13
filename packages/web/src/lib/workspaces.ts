@@ -29,6 +29,7 @@ export type CenterView =
   | "ar"
   | "drone"
   | "copilot"
+  | "sap"
   | "seismic"
   | "epm"
   | "survey"
@@ -835,6 +836,31 @@ export const WORKSPACES: Workspace[] = [
       "Lapisan/konvensi dinding khusus per kantor (bisa diatur manual, belum tersimpan)",
     ],
     view: "design-import",
+  },
+  {
+    no: 32,
+    id: "sap",
+    name: "Lembar Kerja SAP per Pekerjaan",
+    nameEn: "SAP Work Package Sheet",
+    group: "Produksi & Konstruksi",
+    status: "sebagian",
+    summary:
+      "Satu pekerjaan, dua sisi: analisis struktur (kekuatan, beban, deformasi, tegangan, stabilitas, desain) dan pengelolaan proyek (anggaran, jadwal, biaya, progres).",
+    done: [
+      "SAP2000: status solver, deformasi maksimum, momen/geser/aksial desain terbesar",
+      "SAP2000: rasio desain beton + pasal SNI 2847:2019 yang mengendalikan",
+      "SAP PS: durasi jalur kritis, lintasan kritis, aktivitas tanpa cadangan waktu",
+      "SAP PS: anggaran dari aktivitas + CPI/SPI dari earned value",
+      "Sel yang belum punya mesin ditandai 'belum ada mesin', bukan dikosongkan",
+      "Lembar bisa dicetak dan disimpan di peramban",
+    ],
+    gaps: [
+      "Pengadaan (PO, termin vendor) belum punya mesin",
+      "Arus kas & termin pembayaran belum punya mesin",
+      "Histogram beban sumber daya belum dirakit per pekerjaan",
+      "Stabilitas tekuk (buckling) belum dihitung lembar ini",
+    ],
+    view: "sap",
   },
 ];
 

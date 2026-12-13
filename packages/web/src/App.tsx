@@ -38,6 +38,7 @@ const ConcreteWorkspace = lazy(() => import("./components/ConcreteWorkspace"));
 const ArWorkspace = lazy(() => import("./components/ArWorkspace"));
 const DroneWorkspace = lazy(() => import("./components/DroneWorkspace"));
 const CopilotWorkspace = lazy(() => import("./components/CopilotWorkspace"));
+const SapWorkspace = lazy(() => import("./components/SapWorkspace"));
 const SeismicWorkspace = lazy(() => import("./components/SeismicWorkspace"));
 const EpmWorkspace = lazy(() => import("./components/EpmWorkspace"));
 const SurveyWorkspace = lazy(() => import("./components/SurveyWorkspace"));
@@ -557,6 +558,7 @@ export default function App() {
             {view === "ar" && <ArWorkspace log={log} />}
             {view === "drone" && <DroneWorkspace log={log} />}
             {view === "copilot" && <CopilotWorkspace log={log} model={model} />}
+            {view === "sap" && <SapWorkspace log={log} model={model} />}
             {view === "seismic" && <SeismicWorkspace log={log} />}
             {view === "epm" && <EpmWorkspace log={log} />}
             {view === "survey" && <SurveyWorkspace log={log} />}

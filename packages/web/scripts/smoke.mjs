@@ -285,10 +285,12 @@ const cards = [...doc.querySelectorAll("[data-workspace]")];
     seen.set(viewKey, list);
   }
   const kembar = [...seen.entries()].filter(([, names]) => names.length > 1);
-  // Kartu yang diperiksa harus 31: bila selektornya gagal, tes ini TIDAK boleh
+  // Kartu yang diperiksa harus 32: bila selektornya gagal, tes ini TIDAK boleh
   // lolos diam-diam dengan "0 layar unik" — itu justru bug yang tampak hijau.
-  check(`kartu katalog terbaca untuk cek layar (${cards.length})`, cards.length === 31);
-  check(`tidak ada kartu yang berbagi layar (${seen.size} layar unik)`, seen.size === 31 && kembar.length === 0);
+  // 31 -> 32 saat lembar SAP per pekerjaan (#32) ditambahkan; 32 id unik dan
+  // 32 view unik, jadi tidak ada kartu yang berbagi layar.
+  check(`kartu katalog terbaca untuk cek layar (${cards.length})`, cards.length === 32);
+  check(`tidak ada kartu yang berbagi layar (${seen.size} layar unik)`, seen.size === 32 && kembar.length === 0);
   if (kembar.length) console.log("   kembar:", kembar.map(([v, n]) => `${v} <- ${n.join(" / ")}`).join("; "));
 }
 

@@ -1196,6 +1196,16 @@ Tersedia sekarang (9): `concrete` (#10), `steel`, `geotech` (#11),
 `schedule` (#19), `twin` (#20). Menambah modul = satu fungsi `_analyse_*` lalu
 `register(...)` di `cengine/agent_modules.py`; gerbangnya otomatis ikut.
 
+**Lembar SAP per pekerjaan (#32).** Dua arti "SAP" menempel pada satu
+pekerjaan: **SAP2000** (`/api/analysis/run` + `/api/design/concrete`) untuk
+kekuatan, beban, deformasi, tegangan, stabilitas, dan desain; **SAP PS**
+(`/api/schedule/compute` + `/api/cost/earned-value`) untuk anggaran, jadwal,
+biaya, progres, dan keuangan. Kolom tanpa mesin (pengadaan, arus kas,
+histogram sumber daya) ditandai *belum ada mesin* — tidak dikosongkan, karena
+sel kosong terbaca sebagai nol. Kunci earned value yang benar adalah
+`cost_status` dan `schedule_status` (bukan `status`); rumusnya
+`CV = EV − AC` dan `SV = EV − PV`, dikunci oleh tes.
+
 **Angka di label ikut diperiksa.** `assert_traceable` membaca *semua* deret
 angka di narasi, termasuk yang menempel pada label. Karena itu label tidak
 boleh memuat kode satuan berangka — "Satuan biaya terbesar (m3)" ditolak

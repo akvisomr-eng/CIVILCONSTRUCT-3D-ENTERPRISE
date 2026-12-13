@@ -279,3 +279,47 @@ def test_new_agents_never_claim_safety():
         blob = (rep.summary_client + " " + rep.summary_technical).lower()
         for claim in FORBIDDEN_CLAIMS:
             assert claim not in blob, f"{key} memuat klaim '{claim}'"
+
+
+# ---------------------------------------------------------------------------
+# Lembar SAP per pekerjaan (#32) — dua sisi menempel pada satu pekerjaan
+# ---------------------------------------------------------------------------
+def test_earned_value_uses_cost_and_schedule_status_keys():
+    """Lembar SAP dulu membaca `status` yang tidak ada, sehingga sel kosong.
+
+    Sel kosong terbaca sebagai nol oleh pembaca laporan. Kunci nyata adalah
+    `cost_status` dan `schedule_status`; tes ini mengunci keduanya.
+    """
+    from cengine import cost
+    ev = cost.earned_value(bac=2.0e9, planned_progress=50.0,
+                           actual_progress=45.0, actual_cost=1.05e9)
+    assert "cost_status" in ev and "schedule_status" in ev
+    assert "status" not in ev
+    assert ev["cost_status"] == "melebihi anggaran"
+    assert ev["schedule_status"] == "terlambat dari rencana"
+
+
+def test_earned_value_variance_formulas():
+    """CV = EV − AC, SV = EV − PV. Saya sempat menulis AC − AC untuk SV."""
+    from cengine import cost
+    ev = cost.earned_value(bac=2.0e9, planned_progress=50.0,
+                           actual_progress=45.0, actual_cost=1.05e9)
+    assert ev["cv"] == pytest.approx(ev["ev"] - ev["ac"])
+    assert ev["sv"] == pytest.approx(ev["ev"] - ev["pv"])
+
+
+def test_analysis_reports_solver_status_not_safety():
+    """SAP2000: keluaran menyebut status solver, bukan pernyataan aman."""
+    from cengine.model import model_from_dict
+    from cengine.structural.solver import DirectStiffnessSolver
+    from api_server_harness import running_api  # noqa: F401 - pastikan konteks API
+
+    import json, urllib.request
+    demo = json.loads(urllib.request.urlopen(
+        "http://127.0.0.1:8000/api/demo/two_story_rc_house").read())
+    res = DirectStiffnessSolver(model_from_dict(demo)).solve_static()
+    assert res.solver_status == "converged"
+    assert res.max_displacement > 0
+    blob = (getattr(res, "notes", "") or "").lower()
+    for claim in FORBIDDEN_CLAIMS:
+        assert claim not in blob
