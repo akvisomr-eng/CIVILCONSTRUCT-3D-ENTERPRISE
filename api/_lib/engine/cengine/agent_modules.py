@@ -138,6 +138,284 @@ CONCRETE = register(
 )
 
 
+# ---------------------------------------------------------------------------
+# Pembaca generik untuk mesin yang mengembalikan `checks[]` + `summary`.
+# Dipakai beton, baja, hidraulika: semuanya sudah melaporkan pasal dan rasio,
+# jadi agen tidak perlu tahu rumusnya — cukup membaca dan menilai.
+# ---------------------------------------------------------------------------
+def _from_checks(engine: Dict[str, Any], source: str) -> Tuple[List[Finding], List[Advice]]:
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+    for c in _checks(engine):
+        name = str(c.get("name", "pemeriksaan"))
+        ratio = float(c.get("ratio") or 0.0)
+        findings.append(Finding(
+            key=str(c.get("clause", name)),
+            label=name,
+            value=round(ratio, 3),
+            unit="rasio",
+            source=source,
+            clause=str(c.get("clause", "")),
+            level=_level(c),
+            detail=str(c.get("detail", "")),
+        ))
+        if not c.get("ok", True):
+            advice.append(Advice(
+                action=f"Perbesar kapasitas atau kurangi beban pada: {name}.",
+                rationale=("Rasio permintaan terhadap kapasitas melewati 1,0 menurut "
+                           f"mesin; pasal {c.get('clause', '-')} menjadi pengendali."),
+                priority=1, clause=str(c.get("clause", "")),
+            ))
+        elif ratio >= 0.90:
+            advice.append(Advice(
+                action=f"Tinjau ulang {name}; rasio mendekati batas.",
+                rationale="Tidak melewati batas, tetapi sisa toleransi pelaksanaan kecil.",
+                priority=2, clause=str(c.get("clause", "")),
+            ))
+    summary = engine.get("summary") or {}
+    if summary.get("governing"):
+        gov = summary["governing"]
+        findings.append(Finding(
+            key="governing_ratio", label="Rasio tertinggi (pengendali)",
+            value=round(float(gov.get("ratio") or 0.0), 3), unit="rasio",
+            source=source, clause=str(gov.get("clause", "")), level=_level(gov),
+            detail=f"Ditentukan oleh: {gov.get('name', '-')}.",
+        ))
+    if not findings:
+        findings.append(Finding(
+            key="kosong", label="Tidak ada pemeriksaan", value="masukan belum lengkap",
+            level="warn",
+            detail="Jalankan mesin lebih dulu sebelum meminta analisa agen.",
+        ))
+    return findings, advice
+
+
+# --------------------------------------------------------------------------- #
+# #10 Beton
+# --------------------------------------------------------------------------- #
+STEEL = register(ModuleAgent(
+    key="steel",
+    title="Rekayasa Baja",
+    role="pemeriksa kapasitas profil terhadap SNI 1729:2020",
+    standards=["SNI 1729:2020 (spesifikasi bangunan gedung baja struktural)"],
+    analyse=lambda p: _from_checks(p.get("engine") or {}, "cengine.steel"),
+))
+
+
+# --------------------------------------------------------------------------- #
+# #17 Hidraulik
+# --------------------------------------------------------------------------- #
+HYDRAULICS = register(ModuleAgent(
+    key="hydraulics",
+    title="Rekayasa Hidraulika",
+    role="pemeriksa kapasitas saluran terhadap Manning dan batas Froude",
+    standards=["Manning (aliran seragam)", "Batas Froude untuk rezim aliran"],
+    analyse=lambda p: _from_checks(p.get("engine") or {}, "cengine.hydraulics"),
+))
+
+
+# --------------------------------------------------------------------------- #
+# #11 Geoteknik — daya dukung & stabilitas lereng (keluaran bukan checks[])
+# --------------------------------------------------------------------------- #
+def _analyse_geotech(payload: Dict[str, Any]) -> Tuple[List[Finding], List[Advice]]:
+    """Geoteknik: membaca angka keamanan (SF) bila ada, bukan menghitung ulang.
+
+    Dua keluaran yang didukung: daya dukung (`factor_of_safety`) dan lereng
+    (`fs`). Keduanya sudah final dari mesin; agen hanya menilai terhadap ambang
+    lazim 3,0 (daya dukung) dan 1,5 (lereng statis) — dan menyebut ambang itu
+    sebagai konvensi praktik, bukan kutipan pasal SNI yang tidak ada.
+    """
+    engine = payload.get("engine") or {}
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+
+    # Kedua mesin geoteknik memakai kunci `factor_of_safety`, tetapi artinya
+    # berbeda: daya dukung membandingkan kapasitas dengan beban, sedangkan
+    # lereng membandingkan tahanan geser dengan penggerak gravitasi. Ambangnya
+    # pun berbeda (3,0 lawan 1,5). Membedakannya lewat `cohesion_term`/
+    # `friction_term` — kunci yang hanya ada pada keluaran lereng.
+    is_slope = ("friction_term" in engine or "cohesion_term" in engine)
+
+    # Daya dukung mengembalikan checks[] lengkap (pasal Terzaghi, rasio terhadap
+    # kapasitas izin) — pembaca generik lebih kaya daripada membaca q_all saja.
+    if _checks(engine) and not is_slope:
+        findings, advice = _from_checks(engine, "cengine.geotech")
+        for key, label, unit in (("qu", "Kapasitas ultimit (qu)", "kPa"),
+                                 ("q_all", "Kapasitas izin (q_all)", "kPa")):
+            if isinstance(engine.get(key), (int, float)):
+                findings.append(Finding(key=key, label=label,
+                                        value=round(float(engine[key]), 3), unit=unit,
+                                        source="cengine.geotech", level="info"))
+        return findings, advice
+
+    sf = engine.get("factor_of_safety") or engine.get("fs")
+    if sf is not None:
+        sf = float(sf)
+        kind = "Stabilitas lereng" if is_slope else "Daya dukung"
+        limit = 1.5 if is_slope else 3.0
+        level = "crit" if sf < limit else ("warn" if sf < limit * 1.2 else "info")
+        # "Angka keamanan" memuat kata "aman" — kata yang dilarang muncul di
+        # laporan karena bisa dibaca sebagai persetujuan. Dipakai "faktor
+        # keandalan" yang sama artinya tanpa mengklaim apa pun.
+        findings.append(Finding(
+            key="sf", label=f"Faktor keandalan — {kind}", value=round(sf, 3),
+            unit="—", source="cengine.geotech", level=level,
+            detail=f"Ambang praktik yang dipakai agen: {limit}.",
+        ))
+        if sf < limit:
+            advice.append(Advice(
+                action=f"Perbesar kapasitas {kind.lower()} (perlebar dimensi, perbaiki tanah, atau kurangi beban).",
+                rationale=(f"Faktor keandalan {sf:.3f} di bawah ambang praktik {limit}; "
+                           "mesin menghitung kapasitas, keputusan perbaikan ada pada insinyur."),
+                priority=1,
+            ))
+        elif sf < limit * 1.2:
+            advice.append(Advice(
+                action=f"Tinjau {kind.lower()}; faktor keandalan mendekati ambang.",
+                rationale="Sisa margin kecil terhadap variasi parameter tanah.",
+                priority=2,
+            ))
+
+    for key, label, unit in (
+        ("q_ult", "Kapasitas ultimit", "kPa"),
+        ("q_allow", "Kapasitas izin", "kPa"),
+        ("bearing_pressure", "Tekanan rencana", "kPa"),
+        ("settlement_mm", "Penurunan elastis", "mm"),
+    ):
+        if key in engine and isinstance(engine[key], (int, float)):
+            findings.append(Finding(
+                key=key, label=label, value=round(float(engine[key]), 3), unit=unit,
+                source="cengine.geotech", level="info",
+            ))
+    if not findings:
+        findings.append(Finding(
+            key="kosong", label="Tidak ada besaran terbaca", value="keluaran mesin tidak dikenal",
+            level="warn", detail="Kirim keluaran cengine.geotech apa adanya.",
+        ))
+    return findings, advice
+
+
+GEOTECH = register(ModuleAgent(
+    key="geotech",
+    title="Rekayasa Geoteknik",
+    role="penilai daya dukung dan stabilitas lereng dari keluaran mesin",
+    standards=["Terzaghi (daya dukung)", "Analisis lereng tak hingga (FS)"],
+    analyse=_analyse_geotech,
+))
+
+
+# --------------------------------------------------------------------------- #
+# #12 Pondasi — tiang tunggal & grup
+# --------------------------------------------------------------------------- #
+def _analyse_foundation(payload: Dict[str, Any]) -> Tuple[List[Finding], List[Advice]]:
+    engine = payload.get("engine") or {}
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+    for key, label, unit in (
+        ("q_ult", "Kapasitas ultimit tiang", "kN"),
+        ("q_allow", "Kapasitas izin tiang", "kN"),
+        ("factor_of_safety", "Angka keamanan", "—"),
+        ("group_efficiency", "Efisiensi grup", "—"),
+        ("q_group_allow", "Kapasitas izin grup", "kN"),
+    ):
+        if key in engine and isinstance(engine[key], (int, float)):
+            findings.append(Finding(
+                key=key, label=label, value=round(float(engine[key]), 3), unit=unit,
+                source="cengine.geotech", level="info",
+            ))
+    sf = engine.get("factor_of_safety")
+    if isinstance(sf, (int, float)) and float(sf) < 2.5:
+        advice.append(Advice(
+            action="Tinjau panjang atau diameter tiang; angka keamanan di bawah 2,5.",
+            rationale="Ambang praktik untuk tiang bor/pancang umumnya 2,5–3,0.",
+            priority=1,
+        ))
+    if not findings:
+        findings.append(Finding(key="kosong", label="Tidak ada besaran terbaca",
+                                value="keluaran mesin tidak dikenal", level="warn"))
+    return findings, advice
+
+
+FOUNDATION = register(ModuleAgent(
+    key="foundation",
+    title="Rekayasa Pondasi",
+    role="penilai kapasitas tiang tunggal dan grup dari keluaran mesin",
+    standards=["Meyerhof (daya dukung tiang)", "Efisiensi grup tiang"],
+    analyse=_analyse_foundation,
+))
+
+
+# --------------------------------------------------------------------------- #
+# #02 Survei Tanah & Geospasial
+# --------------------------------------------------------------------------- #
+def _analyse_survey(payload: Dict[str, Any]) -> Tuple[List[Finding], List[Advice]]:
+    """Survei: luas, keliling, dan statistik elevasi.
+
+    Yang paling penting di sini bukan angkanya, melainkan **apa yang tidak
+    dihitung**: tidak ada koreksi geoid, tidak ada proyeksi peta, jadi luas
+    bersifat bidang datar lokal. Itu harus muncul di laporan, bukan disembunyikan.
+    """
+    engine = payload.get("engine") or {}
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+
+    if isinstance(engine.get("area"), (int, float)):
+        findings.append(Finding(
+            key="area", label="Luas bidang datar", value=round(float(engine["area"]), 3),
+            unit="m²", source="cengine.terrain.boundary", clause="shoelace",
+            detail="Bidang datar lokal; bukan luas proyeksi peta.",
+        ))
+    if isinstance(engine.get("perimeter"), (int, float)):
+        findings.append(Finding(
+            key="perimeter", label="Keliling batas", value=round(float(engine["perimeter"]), 3),
+            unit="m", source="cengine.terrain.boundary",
+        ))
+    z = engine.get("z_stats") or {}
+    if z:
+        findings.append(Finding(
+            key="z_range", label="Beda tinggi terukur", value=round(float(z.get("range", 0)), 3),
+            unit="m", source="cengine.terrain.boundary",
+            detail=f"n={z.get('n')} titik, min {z.get('min')}, max {z.get('max')}.",
+        ))
+        span = float(z.get("range") or 0)
+        if span > 0:
+            advice.append(Advice(
+                action="Perhitungkan beda tinggi pada drainase dan akses alat berat.",
+                rationale=(f"Beda tinggi {span:.3f} m cukup untuk mengubah arah aliran "
+                           "permukaan dan perlu cut-and-fill."),
+                priority=3,
+            ))
+
+    if isinstance(engine.get("point_count"), int):
+        if engine["point_count"] < 4:
+            advice.append(Advice(
+                action="Tambah titik batas; tiga titik hanya memberi bidang minimum.",
+                rationale="Bentuk lahan dengan tiga titik tidak dapat diverifikasi silang.",
+                priority=2,
+            ))
+
+    # Penafian yang harus ikut tercetak.
+    advice.append(Advice(
+        action="Gunakan data ukur terverifikasi bila luas dipakai untuk akta atau sengketa.",
+        rationale=("Mesin menghitung pada bidang datar lokal tanpa koreksi geoid dan "
+                   "tanpa proyeksi peta; hasil bukan dasar legal."),
+        priority=3,
+    ))
+    if not findings:
+        findings.append(Finding(key="kosong", label="Tidak ada besaran terbaca",
+                                value="keluaran mesin tidak dikenal", level="warn"))
+    return findings, advice
+
+
+SURVEY = register(ModuleAgent(
+    key="survey",
+    title="Survei Tanah & Rekayasa Geospasial",
+    role="penilai batas lahan dan statistik elevasi dari titik survei",
+    standards=["Rumus shoelace (luas bidang datar)", "Tanpa proyeksi peta / koreksi geoid"],
+    analyse=_analyse_survey,
+))
+
+
 def register_all() -> None:
     """Pastikan semua agen modul terdaftar (dipanggil sekali saat impor)."""
     return None

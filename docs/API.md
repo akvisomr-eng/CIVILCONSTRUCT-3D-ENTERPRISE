@@ -1191,8 +1191,27 @@ Body: `{"engine": <keluaran mesin apa adanya>, "inputs": {...}}`.
   penanggung jawab".
 - `400` bila `engine` tidak dikirim — agen bukan kalkulator.
 
-Tersedia sekarang: `concrete` (#10). Menambah modul = satu fungsi `_analyse_*`
-lalu `register(...)` di `cengine/agent_modules.py`; gerbangnya otomatis ikut.
+Tersedia sekarang (6): `concrete` (#10), `steel`, `geotech` (#11),
+`foundation` (#12), `hydraulics` (#17), `survey` (#02). Menambah modul = satu
+fungsi `_analyse_*` lalu `register(...)` di `cengine/agent_modules.py`;
+gerbangnya otomatis ikut.
+
+**Dua mesin bisa memakai kunci yang sama dengan arti berbeda.** Geoteknik:
+daya dukung dan stabilitas lereng sama-sama mengembalikan `factor_of_safety`,
+tetapi ambangnya 3,0 lawan 1,5. Agen membedakannya lewat `friction_term` —
+tanpa itu, lereng kritis dilaporkan sebagai "daya dukung" dengan ambang salah.
+
+**Pendaftaran agen harus terjadi saat impor.** `api/index.py` mengimpor
+`cengine.agent_modules` secara eksplisit; tanpa itu `/api/agents/` hanya
+melihat agen yang kebetulan sudah diimpor. Ini pernah membuat `survey`
+tampak tidak ada di server walau ada di berkas.
+
+### `POST /api/terrain/dtm`
+Kontur marching squares + peta kemiringan dari grid elevasi
+(`{"grid": {"x0","y0","dx","dy","z":[[]]}}`, `levels` 2–40). Layar #02
+memakainya untuk menggambar bentuk lahan: kontur dan penampang memakai
+elevasi yang diketik pengguna. Bila jumlah elevasi bukan n², kontur tidak
+dipaksakan — layar menulis alasannya, bukan menebak grid.
 
 ### `POST /api/design/steel`
 Satuan sama: `M` dalam kN·m, `P`/`V` dalam kN, dikonversi rute ke N·mm/N.

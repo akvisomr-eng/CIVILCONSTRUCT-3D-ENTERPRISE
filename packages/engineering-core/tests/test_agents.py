@@ -25,7 +25,23 @@ def port():
         yield p
 
 
+def _jsonable(obj):
+    """Keluaran mesin memuat dataclass (Check); ubah ke bentuk JSON dulu.
+
+    Rute /api/* memakai clean() untuk ini; tes harus menempuh jalan yang sama
+    agar yang diuji benar-benar bentuk yang dikirim server.
+    """
+    if hasattr(obj, "__dict__") and not isinstance(obj, (dict, list)):
+        return {k: _jsonable(v) for k, v in obj.__dict__.items()}
+    if isinstance(obj, dict):
+        return {k: _jsonable(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_jsonable(v) for v in obj]
+    return obj
+
+
 def _post(p: int, path: str, payload: dict):
+    payload = _jsonable(payload)
     conn = HTTPConnection("127.0.0.1", p, timeout=120)
     try:
         conn.request("POST", path, body=json.dumps(payload),
@@ -150,3 +166,61 @@ def test_agen_tidak_pernah_menyatakan_aman(port):
     for claim in agents.FORBIDDEN_CLAIMS:
         assert claim not in rep["report"]["summary_client"].lower()
         assert claim not in rep["report"]["summary_technical"].lower()
+
+
+# ------------------------------------------------------- enam agen terdaftar
+def test_semua_agen_modul_terdaftar(port):
+    """Registry harus terisi saat server impor — bukan hanya saat diuji lokal.
+
+    Bug nyata: agent_modules tidak diimpor api/index.py, sehingga /api/agents/
+    hanya melihat 'concrete' di server walau berkasnya ada.
+    """
+    conn = HTTPConnection("127.0.0.1", port, timeout=60)
+    try:
+        conn.request("GET", "/api/agents/")
+        r = conn.getresponse()
+        d = json.loads(r.read())
+    finally:
+        conn.close()
+    keys = {a["key"] for a in d["agents"]}
+    assert {"concrete", "steel", "geotech", "foundation", "hydraulics", "survey"} <= keys
+
+
+def test_agen_hidraulika_membaca_manning(port):
+    from cengine import hydraulics
+    eng = hydraulics.manning_capacity(shape="rect", n=0.013, slope=0.001, depth=1.0, b=2.0)
+    st, rep = _post(port, "/api/agents/hydraulics/run", {"engine": eng})
+    assert st == 200
+    assert rep["findings"]
+    assert all(f["clause"] for f in rep["findings"])
+
+
+def test_agen_geoteknik_membedakan_lereng_dan_daya_dukung(port):
+    """Dua mesin memakai kunci factor_of_safety yang sama; ambangnya berbeda."""
+    from cengine import geotech
+    # Lereng: FS 0,53 < 1,5 -> crit, dan harus disebut "lereng", bukan "daya dukung"
+    slope = geotech.infinite_slope_fs(beta_deg=45, phi_deg=28, c=12, gamma=18)
+    st, rep = _post(port, "/api/agents/geotech/run", {"engine": slope})
+    assert st == 200
+    f = [x for x in rep["findings"] if x["key"] == "sf"][0]
+    assert "lereng" in f["label"].lower()
+    assert f["level"] == "crit"
+    # Daya dukung: memakai checks[] Terzaghi, bukan kunci FS
+    bear = geotech.bearing_capacity_terzaghi(c=10, phi_deg=30, gamma=18, B=1.5, Df=1.0)
+    st, rep2 = _post(port, "/api/agents/geotech/run", {"engine": bear})
+    assert st == 200
+    assert any("daya dukung" in x["label"].lower() for x in rep2["findings"])
+
+
+def test_agen_survei_menyebut_keterbatasan_proyeksi(port):
+    """Keterbatasan harus ikut tercetak, bukan disembunyikan."""
+    st, b = _post(port, "/api/survey/boundary", {
+        "polygon": [[0, 0], [30, 0], [30, 24], [0, 24]],
+        "z": [12.4, 12.85, 12.62, 12.2, 12.95, 12.55],
+        "x0": 0, "y0": 0, "dx": 10, "dy": 8,
+    })
+    assert st == 200
+    st, rep = _post(port, "/api/agents/survey/run", {"engine": b})
+    assert st == 200
+    blob = json.dumps(rep).lower()
+    assert "proyeksi" in blob

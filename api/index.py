@@ -29,6 +29,10 @@ from cengine import (ahsp, ar, bim, cad2d, concrete, copilot, cost, demo_project
                      epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, road,
                      schedule4d, seismic, sections, standards, steel, terrain, twin, agents, agent_modules)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
+# Modul agen mendaftarkan dirinya ke REGISTRY saat diimpor. Tanpa baris ini,
+# /api/agents/ hanya melihat agen yang kebetulan diimpor lebih dulu — daftar
+# berbeda antara proses lokal dan serverless.
+from cengine import agent_modules as _agent_modules  # noqa: E402,F401
 from cengine import price_history  # noqa: E402
 from cengine.steel import checks_summary  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402

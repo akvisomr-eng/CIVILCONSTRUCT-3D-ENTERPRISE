@@ -6,11 +6,20 @@
  * Tidak ada koreksi geoid, proyeksi peta, atau reduksi sudut — dan itu
  * dinyatakan, bukan disembunyikan.
  */
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { api } from "../lib/api";
+import ContourMap, { type DtmResult } from "./ContourMap";
+import EarthworkSection from "./EarthworkSection";
 
 interface Props {
   log: (level: "info" | "ok" | "warn" | "err" | "solver", msg: string) => void;
+}
+
+interface AgentReport {
+  module: string; title: string; role: string;
+  findings: { key: string; label: string; value: string | number; unit: string; clause: string; level: string; detail: string }[];
+  advice: { action: string; rationale: string; priority: number; clause: string }[];
+  report: { summary_client: string; summary_technical: string; disclaimer: string; standards: string[] };
 }
 
 interface BoundaryResult {
@@ -27,6 +36,11 @@ export default function SurveyWorkspace({ log }: Props) {
   const [pointsText, setPointsText] = useState(DEFAULT_POINTS);
   const [elevText, setElevText] = useState(DEFAULT_ELEV);
   const [boundary, setBoundary] = useState<BoundaryResult | null>(null);
+  const [dtm, setDtm] = useState<DtmResult | null>(null);
+  const [gridZ, setGridZ] = useState<number[][] | null>(null);
+  const [agent, setAgent] = useState<AgentReport | null>(null);
+  const [agentErr, setAgentErr] = useState<string | null>(null);
+  const [levels, setLevels] = useState(6);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -68,6 +82,39 @@ export default function SurveyWorkspace({ log }: Props) {
       const zs = r.z_stats;
       log("ok", `Batas ${r.area.toFixed(2)} m², keliling ${r.perimeter.toFixed(2)} m.`);
       if (zs) log("solver", `Elevasi ${zs.n} titik: min ${zs.min}, maks ${zs.max}, rata-rata ${zs.mean} m.`);
+
+      setDtm(null); setGridZ(null); setAgent(null); setAgentErr(null);
+
+      // Kontur memakai elevasi yang Anda ketik. Bila jumlahnya mengisi bujur
+      // sangkar (n x n), ia dibentuk menjadi grid teratur; bila tidak, kontur
+      // tidak dipaksakan — data yang tidak membentuk grid tidak boleh ditebak.
+      const n = Math.floor(Math.sqrt(elev.length));
+      if (n >= 2 && n * n === elev.length) {
+        const z: number[][] = [];
+        for (let iy = 0; iy < n; iy += 1) {
+          z.push(elev.slice(iy * n, iy * n + n));
+        }
+        const gridW = Math.max(...pts.map((q) => q[0])) - Math.min(...pts.map((q) => q[0]));
+        const gridH = Math.max(...pts.map((q) => q[1])) - Math.min(...pts.map((q) => q[1]));
+        const d = await api.dtm<DtmResult>({
+          grid: { x0: 0, y0: 0, dx: gridW / (n - 1), dy: gridH / (n - 1), z },
+          levels,
+        });
+        setDtm(d);
+        setGridZ(z);
+        log("solver", `Kontur ${d.levels.length} lapis; kemiringan maks ${d.slope.max_deg.toFixed(1)}°.`);
+      } else {
+        log("warn", `Kontur butuh elevasi berjumlah n² (4, 9, 16, …); Anda mengisi ${elev.length}.`);
+      }
+
+      try {
+        const rep = await api.agentRun<AgentReport>("survey", { engine: r, inputs: { titik: r.point_count } });
+        setAgent(rep);
+        log("info", `Agen survei: ${rep.findings.length} temuan, ${rep.advice.length} saran.`);
+      } catch (e) {
+        setAgentErr((e as Error).message);
+        log("warn", `Analisa agen tidak tersedia: ${(e as Error).message}`);
+      }
     } catch (e) {
       setErr((e as Error).message);
       log("err", `Perhitungan survei gagal: ${(e as Error).message}`);
@@ -108,6 +155,12 @@ export default function SurveyWorkspace({ log }: Props) {
         <button className="btn primary" onClick={run} disabled={busy}>
           {busy ? "Menghitung…" : "Hitung luas & elevasi"}
         </button>
+        <label className="small muted" style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          Lapis kontur
+          <input type="number" min={2} max={40} value={levels} aria-label="Jumlah lapis kontur"
+            onChange={(e) => setLevels(Math.min(40, Math.max(2, Number(e.target.value) || 6)))}
+            style={{ width: 64 }} />
+        </label>
       </div>
 
       {err && <div className="note small" style={{ borderColor: "var(--bad)", color: "var(--bad)", marginBottom: 12 }}>{err}</div>}
@@ -124,6 +177,71 @@ export default function SurveyWorkspace({ log }: Props) {
             </>
           )}
         </div>
+      )}
+
+      {dtm && (
+        <section style={{ marginBottom: 16 }}>
+          <h4 style={{ margin: "0 0 6px" }}>Bentuk lahan — kontur dari elevasi Anda</h4>
+          <ContourMap dtm={dtm} />
+          <h4 style={{ margin: "12px 0 6px" }}>Penampang tanah asli (baris tengah)</h4>
+          {gridZ && gridZ.length > 0 ? (
+            <EarthworkSection
+              existing={gridZ[Math.floor(gridZ.length / 2)]}
+              dx={dtm.dx}
+              label="Penampang tanah asli"
+            />
+          ) : null}
+        </section>
+      )}
+
+      {agentErr && (
+        <div className="note small" style={{ borderColor: "var(--warn)", marginBottom: 12 }}>
+          Analisa agen tidak tersedia: {agentErr}. Hasil mesin di atas tetap sah.
+        </div>
+      )}
+
+      {agent && (
+        <section className="agent-report" style={{ marginBottom: 16 }}>
+          <div className="row" style={{ justifyContent: "space-between", alignItems: "baseline" }}>
+            <h4 style={{ margin: 0 }}>Agen modul — {agent.title}</h4>
+            <button className="btn" onClick={() => window.print()}>Cetak laporan</button>
+          </div>
+          <p className="small muted" style={{ marginTop: 4 }}>{agent.role}</p>
+          {agent.advice.length > 0 && (
+            <div className="note small" style={{ borderColor: "var(--warn)", marginBottom: 10 }}>
+              <b>{agent.advice.length} catatan:</b>
+              <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+                {agent.advice.map((a, i) => (
+                  <li key={i} style={{ marginBottom: 4 }}>{a.action} <span className="muted">{a.rationale}</span></li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div className="report-two-part">
+            <div>
+              <h5>Ringkasan untuk klien</h5>
+              <p>{agent.report.summary_client}</p>
+            </div>
+            <div>
+              <h5>Lampiran teknis</h5>
+              <p className="small">{agent.report.summary_technical}</p>
+              <table className="table small">
+                <thead><tr><th>Temuan</th><th>Nilai</th><th>Sumber</th></tr></thead>
+                <tbody>
+                  {agent.findings.map((f) => (
+                    <tr key={f.key}>
+                      <td>{f.label}</td>
+                      <td className="mono">{typeof f.value === "number" ? f.value.toFixed(3) : f.value} {f.unit}</td>
+                      <td className="mono">{f.clause || "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="small muted">Standar: {agent.report.standards.join("; ")}</p>
+            </div>
+          </div>
+          <p className="small muted" style={{ marginTop: 8 }}>{agent.report.disclaimer}</p>
+        </section>
       )}
 
       <div className="note small">
