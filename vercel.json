@@ -11,8 +11,7 @@
     },
     "api/dwg.py": {
       "maxDuration": 60,
-      "includeFiles": "api/_lib/**",
-      "memory": 1024
+      "includeFiles": "api/_lib/**"
     }
   },
   "rewrites": [

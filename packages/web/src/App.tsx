@@ -10,10 +10,11 @@ import {
   WORKSPACES, STATUS_LABEL, workspaceStats, type CenterView, type Workspace,
 } from "./lib/workspaces";
 import Console, { mkLog, type LogLine } from "./components/Console";
-import Explorer, { type Selection } from "./components/Explorer";
 import Properties from "./components/Properties";
 import ResultsPanel from "./components/ResultsPanel";
 import FrameViewport2D from "./components/FrameViewport2D";
+import Explorer, { type Selection } from "./components/Explorer";
+
 // three.js is ~880 kB and is only needed when the 3D massing view is opened.
 // Loading it lazily keeps it off the critical path for every other screen.
 const MassingViewport3D = lazy(() => import("./components/MassingViewport3D"));
@@ -22,36 +23,36 @@ const DesignImportWorkspace = lazy(() => import("./components/DesignImportWorksp
 // dan tidak dipakai pada tampilan awal. Entry chunk dijaga di bawah 400 kB.
 const PriceMasterWorkspace = lazy(() => import("./components/PriceMasterWorkspace"));
 const RabGeneratorWorkspace = lazy(() => import("./components/RabGeneratorWorkspace"));
-import TerrainWorkspace from "./components/TerrainWorkspace";
-import BimImportWorkspace from "./components/BimImportWorkspace";
-import CadExportWorkspace from "./components/CadExportWorkspace";
-import FoundationWorkspace from "./components/FoundationWorkspace";
-import HydraulicsWorkspace from "./components/HydraulicsWorkspace";
-import ScheduleWorkspace from "./components/ScheduleWorkspace";
-import FabricationWorkspace from "./components/FabricationWorkspace";
-import CostWorkspace from "./components/CostWorkspace";
-import TwinWorkspace from "./components/TwinWorkspace";
-import QualityWorkspace from "./components/QualityWorkspace";
-import HseWorkspace from "./components/HseWorkspace";
-import SteelWorkspace from "./components/SteelWorkspace";
-import ConcreteWorkspace from "./components/ConcreteWorkspace";
-import ArWorkspace from "./components/ArWorkspace";
-import DroneWorkspace from "./components/DroneWorkspace";
-import CopilotWorkspace from "./components/CopilotWorkspace";
-import SeismicWorkspace from "./components/SeismicWorkspace";
-import EpmWorkspace from "./components/EpmWorkspace";
-import SurveyWorkspace from "./components/SurveyWorkspace";
-import TopographyWorkspace from "./components/TopographyWorkspace";
-import SiteWorkspace from "./components/SiteWorkspace";
-import GeotechWorkspace from "./components/GeotechWorkspace";
-import RoadWorkspace from "./components/RoadWorkspace";
-import BridgeWorkspace from "./components/BridgeWorkspace";
-import StructuralWorkspace from "./components/StructuralWorkspace";
-import BoqWorkspace from "./components/BoqWorkspace";
-import EstimationWorkspace from "./components/EstimationWorkspace";
-import StandardsWorkspace from "./components/StandardsWorkspace";
-import WorkspaceCatalog from "./components/WorkspaceCatalog";
-import PrintCenter from "./components/PrintCenter";
+const TerrainWorkspace = lazy(() => import("./components/TerrainWorkspace"));
+const BimImportWorkspace = lazy(() => import("./components/BimImportWorkspace"));
+const CadExportWorkspace = lazy(() => import("./components/CadExportWorkspace"));
+const FoundationWorkspace = lazy(() => import("./components/FoundationWorkspace"));
+const HydraulicsWorkspace = lazy(() => import("./components/HydraulicsWorkspace"));
+const ScheduleWorkspace = lazy(() => import("./components/ScheduleWorkspace"));
+const FabricationWorkspace = lazy(() => import("./components/FabricationWorkspace"));
+const CostWorkspace = lazy(() => import("./components/CostWorkspace"));
+const TwinWorkspace = lazy(() => import("./components/TwinWorkspace"));
+const QualityWorkspace = lazy(() => import("./components/QualityWorkspace"));
+const HseWorkspace = lazy(() => import("./components/HseWorkspace"));
+const SteelWorkspace = lazy(() => import("./components/SteelWorkspace"));
+const ConcreteWorkspace = lazy(() => import("./components/ConcreteWorkspace"));
+const ArWorkspace = lazy(() => import("./components/ArWorkspace"));
+const DroneWorkspace = lazy(() => import("./components/DroneWorkspace"));
+const CopilotWorkspace = lazy(() => import("./components/CopilotWorkspace"));
+const SeismicWorkspace = lazy(() => import("./components/SeismicWorkspace"));
+const EpmWorkspace = lazy(() => import("./components/EpmWorkspace"));
+const SurveyWorkspace = lazy(() => import("./components/SurveyWorkspace"));
+const TopographyWorkspace = lazy(() => import("./components/TopographyWorkspace"));
+const SiteWorkspace = lazy(() => import("./components/SiteWorkspace"));
+const GeotechWorkspace = lazy(() => import("./components/GeotechWorkspace"));
+const RoadWorkspace = lazy(() => import("./components/RoadWorkspace"));
+const BridgeWorkspace = lazy(() => import("./components/BridgeWorkspace"));
+const StructuralWorkspace = lazy(() => import("./components/StructuralWorkspace"));
+const BoqWorkspace = lazy(() => import("./components/BoqWorkspace"));
+const EstimationWorkspace = lazy(() => import("./components/EstimationWorkspace"));
+const StandardsWorkspace = lazy(() => import("./components/StandardsWorkspace"));
+const WorkspaceCatalog = lazy(() => import("./components/WorkspaceCatalog"));
+const PrintCenter = lazy(() => import("./components/PrintCenter"));
 
 type DiagMode = "none" | "deformed" | "N" | "V" | "M";
 type Tab = "member" | "node" | "reaction" | "modes" | "trace";
@@ -453,6 +454,9 @@ export default function App() {
 
           {/* isi viewport */}
           <div style={{ flex: 1, minHeight: 0, position: "relative" }}>
+            {/* View awal ("proyek") juga dimuat malas: tanpa batas sendiri,
+                pemuatan pertama menembakkan error #426 sebelum chunk siap. */}
+            <Suspense fallback={<div className="empty" style={{ paddingTop: 80 }}>Memuat katalog ruang kerja…</div>}>
             {view === "proyek" && (
               <WorkspaceCatalog
                 demos={demos}
@@ -467,6 +471,7 @@ export default function App() {
                 selectedId={selectedWorkspace?.id ?? null}
               />
             )}
+            </Suspense>
 
             {view === "model2d" && (
               model && model.dimension === "3D" ? (
@@ -518,6 +523,9 @@ export default function App() {
               </>
             )}
 
+            {/* Semua layar dimuat malas: satu Suspense di sini mencegah
+                layar kosong saat chunk-nya sedang diunduh. */}
+            <Suspense fallback={<div className="empty" style={{ paddingTop: 80 }}>Memuat layar…</div>}>
             {view === "terrain" && <TerrainWorkspace log={log} />}
             {view === "bim-import" && <BimImportWorkspace log={log} />}
             {view === "cad-export" && <CadExportWorkspace log={log} />}
@@ -561,7 +569,11 @@ export default function App() {
             {view === "bridge" && <BridgeWorkspace log={log} />}
             {view === "structural" && <StructuralWorkspace log={log} />}
             {view === "standards" && <StandardsWorkspace standards={standards} />}
+            </Suspense>
 
+            {/* PrintCenter juga dimuat malas; tanpa Suspense sendiri React
+                melempar #426 dan mengosongkan seluruh pohon. */}
+            <Suspense fallback={<div className="empty" style={{ paddingTop: 80 }}>Memuat pusat cetak…</div>}>
             {view === "cetak" && (
               <PrintCenter
                 model={model} result={result} meta={demoMeta} standards={standards}
@@ -572,6 +584,7 @@ export default function App() {
                 }}
               />
             )}
+            </Suspense>
 
             {view === "massing" && model && (
               <div style={{ position: "absolute", top: 10, right: 10, display: "flex", flexDirection: "column", gap: 6, background: "rgba(11,15,20,0.85)", border: "1px solid var(--line)", borderRadius: 4, padding: 8 }}>
