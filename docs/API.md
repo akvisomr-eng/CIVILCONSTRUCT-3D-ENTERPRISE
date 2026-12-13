@@ -139,6 +139,13 @@ SNI 1729:2020 D2 (tarik), E3 (tekan), F2 (lentur), G2 (geser).
 ### `POST /api/design/concrete`
 SNI 2847:2019 22.2 (lentur) dan 22.5 (geser).
 
+**Satuan:** kirim `M` dalam **kN·m** dan `V` dalam **kN**; rute mengonversi ke
+N·mm/N yang dipakai mesin, dan mengembalikan `input_units`/`engine_units` supaya
+pemanggil tidak perlu menebak. Dulu konversi ini tidak ada: `M=120` dibaca
+mesin sebagai 120 N·mm, rasio lentur tampak 0,00000069 alih-alih 0,694, dan
+penampang yang sebenarnya tidak memadai dilaporkan lolos. Selisihnya 10^6.
+Layar **tidak** boleh mengalikan sendiri — satu tempat, satu kebenaran.
+
 ```json
 {"fc":30,"fy":420,"b":300,"h":500,"cover":40,"bar_diameter":19,
  "n_bars":3,"M":100000000,"V":80000,"stirrup_area":157,"stirrup_spacing":150}
@@ -1157,3 +1164,35 @@ pemeriksaan ini mustahil; sekarang ia gagal keras bila ada view kembar.
 **Jebakan satuan:** semua model demo memakai `force: N`. Momen jembatan
 1.928.571 N·m ditampilkan apa adanya sebagai "kNm" akan salah 1000×. Layar
 membaca `model.units.force` dan membagi hanya bila satuannya N.
+
+---
+
+## Agen modul (`/api/agents/*`)
+
+Setiap modul punya agen yang membaca keluaran mesin dan menyusun **temuan,
+saran, dan laporan dua bagian** (ringkasan klien + lampiran teknis berpasal).
+Agen **tidak menghitung ulang** dan **tidak memuat LLM**: repot ini sengaja
+deterministik agar setiap angka bisa dilacak.
+
+| Rute | Guna |
+|---|---|
+| `GET /api/agents/` | daftar agen, peran, dan standar yang dipakai |
+| `POST /api/agents/{key}/run` | jalankan agen atas keluaran mesin |
+
+Body: `{"engine": <keluaran mesin apa adanya>, "inputs": {...}}`.
+
+**Gerbang yang menolak, bukan memperingatkan:**
+
+- `422` bila narasi memuat angka yang tidak ada di keluaran mesin
+  (`assert_traceable`). Ini mencegah "diperkirakan pada beban 300 kN" tanpa
+  dasar perhitungan masuk ke berkas cetak.
+- `422` bila narasi menyatakan struktur aman/layak (`assert_no_claim`), sama
+  dengan hukum `cengine.copilot`. Kesimpulan selalu "perlu peninjauan insinyur
+  penanggung jawab".
+- `400` bila `engine` tidak dikirim — agen bukan kalkulator.
+
+Tersedia sekarang: `concrete` (#10). Menambah modul = satu fungsi `_analyse_*`
+lalu `register(...)` di `cengine/agent_modules.py`; gerbangnya otomatis ikut.
+
+### `POST /api/design/steel`
+Satuan sama: `M` dalam kN·m, `P`/`V` dalam kN, dikonversi rute ke N·mm/N.

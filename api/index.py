@@ -27,7 +27,7 @@ from dataclasses import asdict, is_dataclass  # noqa: E402
 
 from cengine import (ahsp, ar, bim, cad2d, concrete, copilot, cost, demo_projects, design_import, dxf, fabrication,  # noqa: E402
                      epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, road,
-                     schedule4d, seismic, sections, standards, steel, terrain, twin)
+                     schedule4d, seismic, sections, standards, steel, terrain, twin, agents, agent_modules)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 from cengine import price_history  # noqa: E402
 from cengine.steel import checks_summary  # noqa: E402
@@ -302,6 +302,18 @@ def _design_body(body, required):
     return body
 
 
+def _as_float(v) -> float:
+    """Angka dari klien, dengan galat 400 yang jelas bila bukan angka.
+
+    Input salah harus 400, bukan 500: "M: 'besar'" adalah kesalahan pemanggil,
+    bukan kerusakan server.
+    """
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        raise ApiError(400, f"Nilai '{v}' bukan angka") from None
+
+
 def _design_result(fn, body, required):
     _design_body(body, required)
     try:
@@ -314,22 +326,82 @@ def _design_result(fn, body, required):
 
 @route("POST", "api/design/steel")
 def _design_steel(_p, _q, _b, body):
-    """Pemeriksaan baja SNI 1729:2020 (D2/E3/F2/G2)."""
+    """Pemeriksaan baja SNI 1729:2020 (D2/E3/F2/G2).
+
+    Sama seperti beton: layar mengetik kN·m dan kN, mesin memakai N·mm dan N.
+    Tanpa konversi ini rasio momen terhadap kapasitas tampak nol, sehingga
+    profil yang sebenarnya tidak memadai dilaporkan lolos.
+    """
+    for k in ("P", "V"):
+        if k in body:
+            body[k] = _as_float(body[k]) * 1.0e3       # kN -> N
+    if "M" in body:
+        body["M"] = _as_float(body["M"]) * 1.0e6       # kN·m -> N·mm
     res = _design_result(steel.design_member, body, ["Fy", "Fu", "Ag", "Sx", "Zx", "Iy", "ry", "r", "Lc", "Lb", "Aw", "h", "tw"])
+    res["input_units"] = {"M": "kN·m", "P/V": "kN", "Fy/Fu": "MPa", "panjang": "mm"}
+    res["engine_units"] = {"M": "N·mm", "P/V": "N"}
     return 200, res
 
 
 @route("POST", "api/design/concrete")
 def _design_concrete(_p, _q, _b, body):
-    """Desain balok beton SNI 2847:2019 (22.2 lentur, 22.5 geser)."""
+    """Desain balok beton SNI 2847:2019 (22.2 lentur, 22.5 geser).
+
+    Konversi satuan di sini, bukan di layar: cengine bekerja dalam mm, MPa, N,
+    N·mm sedangkan insinyur mengetik kN·m dan kN. Dulu nilai kN·m diteruskan
+    apa adanya, sehingga 120 kN·m dibaca mesin sebagai 120 N·mm — rasio lentur
+    tampak 0,00000069 alih-alih 0,694, dan penampang yang sebenarnya tidak
+    memadai dilaporkan lolos. Selisihnya 10^6, jadi ini bukan pembulatan.
+    """
+    if "M" in body:
+        body["M"] = _as_float(body["M"]) * 1.0e6      # kN·m -> N·mm
+    if "V" in body:
+        body["V"] = _as_float(body["V"]) * 1.0e3      # kN   -> N
     res = _design_result(concrete.design_beam, body, ["fc", "fy", "b", "h", "cover", "bar_diameter", "n_bars"])
+    res["input_units"] = {"M": "kN·m", "V": "kN", "fc/fy": "MPa", "b/h/cover": "mm"}
+    res["engine_units"] = {"M": "N·mm", "V": "N"}
     return 200, res
+
+
+@route("GET", "api/agents/")
+def _agents_list(_p, _q, _b, _body):
+    """Daftar agen modul yang tersedia, beserta peran dan standarnya."""
+    return 200, {"agents": agents.list_agents(), "count": len(agents.list_agents())}
+
+
+@route("POST", "api/agents/{key}/run")
+def _agents_run(params, _q, _b, body):
+    """Jalankan agen satu modul atas keluaran mesin yang sudah ada.
+
+    Body: {"engine": <keluaran mesin apa adanya>, "inputs": {...}}.
+    Agen tidak menghitung ulang; ia membaca ``checks[]`` dan menyusun temuan,
+    saran, serta laporan dua bagian. Bila narasi memuat angka yang tidak ada di
+    keluaran mesin, permintaan gagal 422 — bukan lolos ke berkas cetak.
+    """
+    key = (params or {}).get("key", "")
+    if not body or "engine" not in body:
+        raise ApiError(400, "Field 'engine' wajib: kirim keluaran mesin apa adanya")
+    try:
+        report = agents.get_agent(key).run(body)
+    except agents.AgentError as e:
+        raise ApiError(422, str(e)) from None
+    return 200, report.to_dict()
 
 
 @route("POST", "api/design/punching")
 def _design_punching(_p, _q, _b, body):
-    """Geser pons SNI 2847:2019 (22.6)."""
+    """Geser pons SNI 2847:2019 (22.6).
+
+    ``Vu`` diketik dalam kN; mesin memakai N. Tanpa konversi ini kapasitas
+    pons terlihat jauh lebih besar daripada bebannya.
+    """
+    if "Vu" in body:
+        body["Vu"] = _as_float(body["Vu"]) * 1.0e3    # kN -> N
+    if "N" in body:
+        body["N"] = _as_float(body["N"]) * 1.0e3      # kN -> N
     res = _design_result(concrete.punching_shear, body, ["fc", "d", "b1", "b2"])
+    res["input_units"] = {"Vu/N": "kN", "fc": "MPa", "d/b1/b2": "mm"}
+    res["engine_units"] = {"Vu/N": "N"}
     return 200, res
 
 

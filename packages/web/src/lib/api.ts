@@ -706,6 +706,12 @@ export const api = {
   designConcrete: (body: Record<string, number>) =>
     fetch(`${API}/api/design/concrete`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<Record<string, unknown>>),
+  // Agen modul: membaca keluaran mesin, menyusun temuan/saran/laporan.
+  // Tidak menghitung ulang — angka wajib berasal dari `engine` yang dikirim.
+  agentRun: <T,>(key: string, body: { engine: unknown; inputs?: Record<string, unknown> }) =>
+    fetch(`${API}/api/agents/${key}/run`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  agents: () => fetch(`${API}/api/agents/`).then(j<{ agents: { key: string; title: string; role: string; standards: string[] }[]; count: number }>),
   arDemoRegistration: <T,>() => fetch(`${API}/api/ar/demo/registration`).then(j<T>),
 
   pointcloudDemo: <T,>() => fetch(`${API}/api/pointcloud/demo/quality`).then(j<T>),
