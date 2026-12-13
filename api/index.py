@@ -399,13 +399,16 @@ def _design_punching(_p, _q, _b, body):
     ``Vu`` diketik dalam kN; mesin memakai N. Tanpa konversi ini kapasitas
     pons terlihat jauh lebih besar daripada bebannya.
     """
-    if "Vu" in body:
-        body["Vu"] = _as_float(body["Vu"]) * 1.0e3    # kN -> N
-    if "N" in body:
-        body["N"] = _as_float(body["N"]) * 1.0e3      # kN -> N
+    # Mesin memakai nama `demand`, bukan `Vu`. Selama rute hanya mengenal "Vu",
+    # gaya pons dalam kN diteruskan apa adanya dan dibaca mesin sebagai N:
+    # 450 kN menjadi 450 N, rasio tampak 0,0002 (lolos) padahal seharusnya
+    # ~0,089. Selisih 10^3 — bukan pembulatan. Konversi di satu tempat.
+    for kunci in ("demand", "Vu", "N"):
+        if kunci in body:
+            body[kunci] = _as_float(body[kunci]) * 1.0e3    # kN -> N
     res = _design_result(concrete.punching_shear, body, ["fc", "d", "b1", "b2"])
-    res["input_units"] = {"Vu/N": "kN", "fc": "MPa", "d/b1/b2": "mm"}
-    res["engine_units"] = {"Vu/N": "N"}
+    res["input_units"] = {"demand/Vu/N": "kN", "fc": "MPa", "d/b1/b2": "mm"}
+    res["engine_units"] = {"demand/Vu/N": "N"}
     return 200, res
 
 

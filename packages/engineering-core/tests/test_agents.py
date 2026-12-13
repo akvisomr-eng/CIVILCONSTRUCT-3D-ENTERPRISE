@@ -323,3 +323,69 @@ def test_analysis_reports_solver_status_not_safety():
     blob = (getattr(res, "notes", "") or "").lower()
     for claim in FORBIDDEN_CLAIMS:
         assert claim not in blob
+
+
+# ---------------------------------------------------------------------------
+# #10 Beton: geser pons — jebakan satuan 10^3
+# ---------------------------------------------------------------------------
+def test_punching_route_converts_demand_from_kN_to_N():
+    """Mesin memakai `demand`, bukan `Vu`.
+
+    Selama rute hanya mengenal "Vu", gaya pons dalam kN diteruskan apa adanya
+    dan dibaca mesin sebagai N: 450 kN menjadi 450 N, rasio tampak 0,0002
+    (lolos) padahal 0,246. Selisih 10^3 — bukan pembulatan, dan lolosnya
+    palsu. Tes ini mengunci konversi pada kunci yang benar-benar dipakai.
+    """
+    import json
+    from urllib.request import Request, urlopen
+
+    body = json.dumps({"demand": 450, "fc": 25, "d": 440,
+                       "b1": 400, "b2": 400}).encode()
+    req = Request("http://127.0.0.1:8000/api/design/punching", data=body,
+                  headers={"Content-Type": "application/json"}, method="POST")
+    res = json.loads(urlopen(req).read())
+    check = res["checks"][0]
+
+    # 450 kN = 450000 N harus sampai ke mesin sebagai N.
+    assert check["demand"] == pytest.approx(450_000.0)
+    # Hitungan tangan: bo = 3360 mm, vc = 1,650 MPa, phiVc = 1829,5 kN.
+    assert check["capacity"] == pytest.approx(1_829_520.0, rel=1e-3)
+    assert check["ratio"] == pytest.approx(0.246, abs=0.002)
+    assert res["input_units"]["demand/Vu/N"] == "kN"
+
+
+def test_punching_rejects_unknown_key_loudly():
+    """Kunci yang salah harus DITOLAK, bukan diteruskan lalu salah 10^3.
+
+    Mesin hanya mengenal `demand`. Mengirim `Vu` menghasilkan 400 dengan pesan
+    jelas — itu perilaku yang benar: lebih baik menolak masukan daripada
+    menghitung rasio 0,0002 yang tampak memenuhi syarat. Rute tetap mengonversi
+    `Vu`/`N` bila suatu saat alias ditambahkan, tetapi mesin tidak menerimanya.
+    """
+    import json
+    from urllib.error import HTTPError
+    from urllib.request import Request, urlopen
+
+    body = json.dumps({"Vu": 450, "fc": 25, "d": 440,
+                       "b1": 400, "b2": 400}).encode()
+    req = Request("http://127.0.0.1:8000/api/design/punching", data=body,
+                  headers={"Content-Type": "application/json"}, method="POST")
+    with pytest.raises(HTTPError) as exc:
+        urlopen(req)
+    assert exc.value.code == 400
+    pesan = exc.value.read().decode()
+    assert "demand" in pesan or "unexpected keyword" in pesan
+
+
+def test_shear_with_stirrups_increases_capacity():
+    """Sengkang harus menurunkan rasio geser — bukan sekadar kolom kosong."""
+    from cengine import concrete
+    tanpa = concrete.shear_beam(fc=25, fy=420, b=300, d=440, demand=60_000.0)
+    dengan = concrete.shear_beam(fc=25, fy=420, b=300, d=440, demand=60_000.0,
+                                 stirrup_area=157.0, stirrup_spacing=150.0)
+    r_tanpa = tanpa["summary"]["governing"]["ratio"]
+    r_dengan = dengan["summary"]["governing"]["ratio"]
+    assert r_dengan < r_tanpa, "sengkang harus menaikkan kapasitas geser"
+    # 60/(Vc=112,3 kN) vs 60/(Vc+Vs) — rasio turun nyata, bukan pembulatan.
+    assert r_tanpa == pytest.approx(0.712, abs=0.01)
+    assert r_dengan == pytest.approx(0.261, abs=0.01)

@@ -714,6 +714,10 @@ export const api = {
   designSteel: (body: Record<string, number>) =>
     fetch(`${API}/api/design/steel`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<Record<string, unknown>>),
+  // Geser pons pelat (SNI 2847:2019 22.6). `demand` dalam kN; rute -> N.
+  designPunching: (body: Record<string, number>) =>
+    fetch(`${API}/api/design/punching`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<Record<string, unknown>>),
   designConcrete: (body: Record<string, number>) =>
     fetch(`${API}/api/design/concrete`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<Record<string, unknown>>),

@@ -317,7 +317,9 @@ export const WORKSPACES: Workspace[] = [
       "Geser 22.5: Vc = 0.17√fc'·bw·d, Vs sengkang, batas 0.66√fc'",
       "Geser pons 22.6: tiga ekspresi vc, bo keliling kritis",
       "Modulus elastisitas Ec (19.2.2.1)",
-      "Layar beton: balok tulangan tunggal + rasio tulangan minimum + geser, per pasal SNI",
+      "Layar beton: lentur 22.2, geser balok 22.5 dengan sengkang (kaki × Ø @jarak), dan geser pons 22.6 — semuanya per pasal SNI",
+      "Penampang penulangan digambar berskala dari masukan; jarak bersih antar batang diperiksa (batang bertumpuk = tidak bisa dituang)",
+      "Gaya pons diketik kN dan dikonversi di rute; sebelum perbaikan terbaca 10^3 terlalu kecil sehingga rasio tampak 0,0002",
     ],
     gaps: [
       "Tulangan rangkap & penampang T",

@@ -446,6 +446,23 @@ Kepadatan = jumlah titik / luas tapak bounding box. Cakupan nol → kepadatan
 Grid IDW deterministik + `cut_volume_m3` / `fill_volume_m3` relatif terhadap
 `reference_z`. Grid > 250.000 sel ditolak `400`.
 
+### `POST /api/design/punching`
+
+Geser pons pelat dua arah, SNI 2847:2019 22.6.5.2.
+
+Body: `{"demand": 450, "fc": 25, "d": 440, "b1": 400, "b2": 400}`
+dengan `demand` (alias `Vu`/`N`) dalam **kN**, `fc` MPa, `d/b1/b2` mm.
+
+**Jebakan yang sudah diperbaiki.** Mesin memakai nama `demand`, bukan `Vu`.
+Selama rute hanya mengenal `Vu`, gaya pons dalam kN diteruskan apa adanya dan
+dibaca mesin sebagai N: 450 kN menjadi 450 N, `bo = 3360 mm`, `vc = 1,650 MPa`,
+`φVc = 1829,5 kN`, sehingga rasio tampak **0,0002** (lolos) padahal **0,246**.
+Selisih 10³ — bukan pembulatan, dan lolosnya palsu. Konversi kini dilakukan
+rute untuk `demand`/`Vu`/`N` di satu tempat. Mengirim `Vu` tetap ditolak mesin
+dengan 400 karena `punching_shear()` tidak menerima kunci itu; rute tidak
+menambahkan alias ke signature mesin. Dikunci oleh
+`test_punching_route_converts_demand_from_kN_to_N`.
+
 ### `POST /api/pointcloud/flight-plan`
 ```json
 { "area_width_m": 200, "area_length_m": 300, "altitude_m": 80,
