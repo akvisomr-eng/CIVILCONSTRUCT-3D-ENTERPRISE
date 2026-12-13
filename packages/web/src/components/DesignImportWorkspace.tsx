@@ -141,7 +141,6 @@ export default function DesignImportWorkspace({ log }: Props) {
   const [pitch, setPitch] = useState<string>("");
   const [overhang, setOverhang] = useState<string>("600");
   const [roofKind, setRoofKind] = useState<string>("gable");
-  const [dwgPath, setDwgPath] = useState<string>("");
 
   const [analysis, setAnalysis] = useState<DesignAnalyseResult | null>(null);
   const [model3d, setModel3d] = useState<DesignModel3D | null>(null);
@@ -168,19 +167,24 @@ export default function DesignImportWorkspace({ log }: Props) {
     return p;
   }, [thickness, height, units, pitch, overhang, roofKind]);
 
-  /** Badan permintaan sesuai format berkas yang sedang dimuat. */
+  /**
+   * Badan permintaan sesuai format berkas yang sedang dimuat.
+   *
+   * `path` (objek di Storage) sengaja TIDAK dipakai layar ini: jalur unggah
+   * belum aktif, jadi mengirimnya hanya akan menghasilkan 400. API tetap
+   * menerimanya untuk pemanggil yang menyediakan Storage sendiri.
+   */
   const payload = useMemo(() => {
-    if (format === "dwg") {
-      return dwgPath.trim()
-        ? { ...params, path: dwgPath.trim() }
-        : { ...params, content_base64: dwgBase64 };
-    }
+    if (format === "dwg") return { ...params, content_base64: dwgBase64 };
     return { ...params, dxf: text };
-  }, [format, params, text, dwgBase64, dwgPath]);
+  }, [format, params, text, dwgBase64]);
 
-  // Berkas besar (> 4 MB) dikirim lewat Storage: base64 di dalam JSON
-  // membengkak ~33% dan Vercel membatasi ukuran body. Berkas kecil cukup
-  // base64 — satu perjalanan, tanpa artefak yang tertinggal di Storage.
+  // Batas base64: satu perjalanan untuk berkas yang muat. Di atas ini
+  // jalur Storage BELUM dapat dipakai — bucket `desain` privat dengan RLS
+  // aktif dan NOL kebijakan pada storage.objects, sedangkan server memakai
+  // kunci anon. Menawarkan "unggah" yang pasti 403 hanya memindahkan
+  // kebuntuan ke tempat yang lebih membingungkan; lebih baik ditolak di sini
+  // dengan kalimat yang menyebutkan jalan keluarnya.
   const DWG_INLINE_MAX = 4 * 1024 * 1024;
 
   const onFile = async (f: File) => {
@@ -190,40 +194,29 @@ export default function DesignImportWorkspace({ log }: Props) {
       const buf = await f.arrayBuffer();
       const bytes = new Uint8Array(buf);
       if (bytes.length > DWG_INLINE_MAX) {
-        setBusy("upload");
-        try {
-          // base64 bertahap: spread argumen pada array besar melempar
-          // RangeError (stack), jadi dikonversi per potongan.
-          let bin = "";
-          const CHUNK = 0x8000;
-          for (let i = 0; i < bytes.length; i += CHUNK) {
-            bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
-          }
-          const b64 = btoa(bin);
-          const up = await api.designUpload({
-            name: f.name, content_base64: b64, kind: "dwg",
-          });
-          setDwgPath(up.path); setDwgBase64("");
-          setFileName(f.name);
-          log("ok", `${f.name} diunggah ke penyimpanan (${(up.bytes / 1024).toFixed(0)} kB, sha256 ${up.sha256.slice(0, 12)}…).`);
-        } catch (e) {
-          setDwgPath(""); setFileName(null);
-          setError((e as Error).message);
-          log("err", `Unggah DWG gagal: ${(e as Error).message}`);
-        } finally { setBusy(null); }
+        setDwgBase64(""); setFileName(null);
+        const mb = (bytes.length / 1024 / 1024).toFixed(1);
+        const msg = `Berkas ${mb} MB melebihi batas kirim langsung 4 MB. ` +
+          "Jalur unggah ke penyimpanan belum aktif (bucket privat, tanpa kebijakan " +
+          "akses untuk kunci server). Untuk sekarang: pangkas/bersihkan gambar di CAD, " +
+          "atau ekspor denah sebagai DXF ASCII.";
+        setError(msg);
+        log("err", msg);
         return;
       }
+      // base64 bertahap: spread argumen pada array besar melempar RangeError
+      // (stack), jadi dikonversi per potongan.
       let bin = "";
       const CHUNK = 0x8000;
       for (let i = 0; i < bytes.length; i += CHUNK) {
         bin += String.fromCharCode(...bytes.subarray(i, i + CHUNK));
       }
-      setDwgBase64(btoa(bin)); setDwgPath(""); setText("");
+      setDwgBase64(btoa(bin)); setText("");
       setFileName(f.name);
       log("info", `DWG dimuat: ${f.name} (${(bytes.length / 1024).toFixed(0)} kB, base64).`);
       return;
     }
-    setFormat("dxf"); setDwgBase64(""); setDwgPath("");
+    setFormat("dxf"); setDwgBase64("");
     const raw = await f.text();
     setText(raw); setFileName(f.name);
     log("info", `Berkas dimuat: ${f.name} (${(raw.length / 1024).toFixed(0)} kB).`);
@@ -677,7 +670,10 @@ export default function DesignImportWorkspace({ log }: Props) {
         menyebut jumlah riser; tangga yang hanya digambar sebagai garis tidak dikenali. Pembesian
         hanya dari notasi <code>D13-150</code>; lewatan, bekisting, dan rusuk tangga tidak
         dihitung. Tulangan balok/kolom belum diambil karena denah tidak memuatnya. Volume pelat
-        memakai tebal yang Anda isi.
+        memakai tebal yang Anda isi. Berkas DWG di atas <b>4 MB</b> belum dapat
+        dikirim: jalur unggah ke penyimpanan belum aktif (bucket privat tanpa
+        kebijakan akses untuk kunci server), dan itu dinyatakan di layar —
+        bukan dibiarkan gagal dengan pesan samar.
       </div>
     </div>
   );

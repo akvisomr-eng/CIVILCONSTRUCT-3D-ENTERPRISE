@@ -760,10 +760,10 @@ muatnya.
 | `/api/design/dwg/boq` | kuantitas saja |
 | `/api/design/dwg/rab` | BOQ × AHSP × master harga pengguna |
 
-Body: `{"content_base64": "..."}` untuk berkas kecil, atau `{"path": "..."}`
-untuk berkas yang sudah diunggah lewat `POST /api/design/upload` (Storage,
-bucket privat `desain`, tautan bertanda tangan 600 detik). Parameter
-perhitungan sama persis dengan rute DXF — **hasilnya harus identik**, dan itu
+Body: `{"content_base64": "..."}` untuk berkas kecil (batas layar: 4 MB), atau
+`{"path": "..."}` untuk berkas yang sudah diunggah lewat
+`POST /api/design/upload` (bucket privat `desain`, tautan bertanda tangan
+600 detik). Parameter perhitungan sama persis dengan rute DXF — **hasilnya harus identik**, dan itu
 dibuktikan tes: DXF dan DWG dengan denah yang sama memberi 9,9 m³ bruto →
 9,6165 m³ bersih, atap 51,5458 m², besi 416,779 kg, tangga 18 riser.
 
@@ -886,6 +886,39 @@ Tanpa `master`/`items` jawabannya **400** yang menyebut apa yang kurang.
 Dari DXF 5×4 m (mm), tebal dinding 150 mm: luas **20,0 m²** → beton
 20 × 0,12 = **2,4 m³** → HSP 1.431.637,372 × 2,4 × 1,10 (overhead) × 1,11
 (PPN) = **Rp 4.195.270,15**, cocok dengan hitungan manual.
+
+### Status jalur unggah Storage — BELUM AKTIF
+
+Diperiksa 2026-12-13 pada proyek `wvncqscywrhjznxbrxdj`:
+
+```sql
+select c.relname, c.relrowsecurity as rls_on,
+       (select count(*) from pg_policies p
+         where p.schemaname='storage' and p.tablename=c.relname) as policies
+  from pg_class c join pg_namespace n on n.oid = c.relnamespace
+ where n.nspname='storage' and c.relname in ('objects','buckets');
+```
+
+| relname | rls_on | policies |
+|---|---|---|
+| buckets | true | 0 |
+| objects | true | 0 |
+
+Bucket `desain`: privat, batas 50 MB. Server memakai kunci `anon`
+(`docs/DEPLOYMENT.md`), yaitu peran tanpa hak apa pun ketika RLS aktif dan
+tidak ada kebijakan. Maka `POST /api/design/upload` dan `GET
+/api/design/storage` **akan gagal 403** di produksi (`new row violates
+row-level security policy`).
+
+Konsekuensi yang sudah disesuaikan: layar impor menolak berkas DWG > 4 MB
+dengan kalimat yang menyebut jalan keluarnya (pangkas gambar atau ekspor DXF),
+bukan mengirim permintaan yang pasti gagal. Rute DWG tetap menerima `path`
+untuk pemanggil yang menyiapkan Storage sendiri.
+
+Diperlukan untuk menutup ini: kebijakan Storage yang dicakup tenant, atau
+kunci server (service role) yang tidak pernah dikirim ke peramban. Keduanya
+perubahan kredensial/kebijakan — tidak dilakukan tanpa keputusan pemilik
+proyek.
 
 ### Bukti bukaan
 

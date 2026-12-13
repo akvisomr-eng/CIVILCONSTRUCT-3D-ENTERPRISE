@@ -12,6 +12,14 @@ export default defineConfig({
     // Allow the Arena live-preview host (https://<port>-<sandbox>.e2b.app).
     allowedHosts: true,
     proxy: {
+      // Di produksi (Vercel) rute DWG dilayani fungsi TERPISAH api/dwg.py.
+      // Dev server harus menirunya, kalau tidak layar impor desain berfungsi
+      // di produksi tetapi 404 saat dikembangkan — persis jenis perbedaan
+      // yang membuat bug hanya muncul setelah deploy.
+      "/api/design/dwg": {
+        target: "http://127.0.0.1:8010",
+        changeOrigin: true,
+      },
       "/api": {
         target: "http://127.0.0.1:8000",
         changeOrigin: true,
