@@ -34,6 +34,7 @@ from cengine.model import model_from_dict, model_to_dict  # noqa: E402
 # berbeda antara proses lokal dan serverless.
 from cengine import agent_modules as _agent_modules  # noqa: E402,F401
 from cengine import price_history  # noqa: E402
+from cengine import procurement as _proc  # noqa: E402
 from cengine.steel import checks_summary  # noqa: E402
 from cengine.structural.benchmark import run_benchmarks  # noqa: E402
 from cengine.structural.solver import DirectStiffnessSolver  # noqa: E402
@@ -565,6 +566,123 @@ def _price_rab(_p, _q, _b, body):
     except (ahsp.PriceError, KeyError, TypeError, ValueError) as e:
         raise ApiError(400, f"RAB tidak dapat disusun: {e}")
     return 200, clean(rab)
+
+
+# ---- pengadaan (#30b) ----
+
+@route("POST", "api/procurement/evaluate")
+def _proc_evaluate(_p, _q, _b, body):
+    """Saring & pilih penawaran: termurah di antara yang MEMENUHI SYARAT.
+
+    Body: {"vendors":[{id,name,source,registered}],
+           "offers":[{vendor_id,item_code,unit_price,quantity,valid_until,lead_time_days}],
+           "as_of":"2026-12-12","required":{"BJ-01":20}}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        vendors = [_proc.Vendor(
+            id=str(v["id"]), name=str(v.get("name", v["id"])),
+            source=str(v.get("source", "")), registered=str(v.get("registered", "")),
+        ) for v in (body.get("vendors") or [])]
+        offers = [_proc.Offer(
+            vendor_id=str(o["vendor_id"]), item_code=str(o["item_code"]),
+            unit_price=float(o["unit_price"]), quantity=float(o["quantity"]),
+            valid_until=str(o.get("valid_until", "")),
+            lead_time_days=int(o.get("lead_time_days") or 0),
+            note=str(o.get("note", "")),
+        ) for o in (body.get("offers") or [])]
+        return 200, clean(_proc.evaluate_offers(
+            vendors, offers, as_of=str(body.get("as_of") or ""),
+            required={k: float(v) for k, v in (body.get("required") or {}).items()} or None,
+        ))
+    except (_proc.ProcurementError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"Evaluasi penawaran gagal: {e}")
+
+
+@route("POST", "api/procurement/po")
+def _proc_po(_p, _q, _b, body):
+    """Susun PO dari baris pemenang.
+
+    Body: {"lines":[{item_code,description,unit,quantity,unit_price,vendor_id}],
+           "tax_percent":11,"overhead_percent":3}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        lines = [_proc.PoLine(
+            item_code=str(x["item_code"]), description=str(x.get("description", "")),
+            unit=str(x.get("unit", "ls")), quantity=float(x["quantity"]),
+            unit_price=float(x["unit_price"]), vendor_id=str(x["vendor_id"]),
+        ) for x in (body.get("lines") or [])]
+        return 200, clean(_proc.build_po(
+            lines, tax_percent=float(body.get("tax_percent") or 0.0),
+            overhead_percent=float(body.get("overhead_percent") or 0.0),
+        ))
+    except (_proc.ProcurementError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"PO tidak dapat disusun: {e}")
+
+
+@route("POST", "api/procurement/reconcile")
+def _proc_reconcile(_p, _q, _b, body):
+    """Penerimaan vs PO. Kekurangan dilaporkan, bukan dianggap selesai.
+
+    Body: {"lines":[...sama seperti po...],
+           "receipts":[{item_code,vendor_id,quantity,received_date}]}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        lines = [_proc.PoLine(
+            item_code=str(x["item_code"]), description=str(x.get("description", "")),
+            unit=str(x.get("unit", "ls")), quantity=float(x["quantity"]),
+            unit_price=float(x["unit_price"]), vendor_id=str(x["vendor_id"]),
+        ) for x in (body.get("lines") or [])]
+        receipts = [_proc.Receipt(
+            item_code=str(r["item_code"]), vendor_id=str(r["vendor_id"]),
+            quantity=float(r["quantity"]), received_date=str(r.get("received_date", "")),
+            note=str(r.get("note", "")),
+        ) for r in (body.get("receipts") or [])]
+        return 200, clean(_proc.reconcile_receipt(lines, receipts))
+    except (_proc.ProcurementError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"Rekonsiliasi gagal: {e}")
+
+
+@route("POST", "api/procurement/payment")
+def _proc_payment(_p, _q, _b, body):
+    """Termin pembayaran dari total PO. Jumlah persen harus tepat 100%.
+
+    Body: {"total":383005500,"terms":[{name,percent,due_days}]}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        terms = [_proc.Term(
+            name=str(t["name"]), percent=float(t["percent"]),
+            due_days=int(t.get("due_days") or 0),
+        ) for t in (body.get("terms") or [])]
+        return 200, clean(_proc.payment_schedule(float(body.get("total") or 0.0), terms))
+    except (_proc.ProcurementError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"Termin tidak dapat disusun: {e}")
+
+
+@route("POST", "api/procurement/cashflow")
+def _proc_cashflow(_p, _q, _b, body):
+    """Arus kas pengadaan: komitmen vs realisasi per bulan.
+
+    Body: {"po_total":383005500,"as_of":"2026-12-12",
+           "receipts":[["2026-12-01",250000000]]}
+    """
+    if not body:
+        raise ApiError(400, "Body JSON wajib diisi")
+    try:
+        rc = [(str(t[0]), float(t[1])) for t in (body.get("receipts") or [])]
+        return 200, clean(_proc.cashflow(
+            float(body.get("po_total") or 0.0), rc,
+            as_of=str(body.get("as_of") or "")))
+    except (_proc.ProcurementError, KeyError, TypeError, ValueError, IndexError) as e:
+        raise ApiError(400, f"Arus kas gagal: {e}")
+
 
 
 # ---- jalan & raya (alinyemen) ----

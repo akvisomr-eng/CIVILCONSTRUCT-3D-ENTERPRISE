@@ -173,7 +173,10 @@ export async function hitungStruktur(model: unknown): Promise<SisiStruktur> {
  */
 export async function hitungProyek(
   activities: { id: string; name?: string; duration: number; cost?: number; predecessors?: [string, string, number][] }[],
-  opsi?: { bac?: number; planned?: number; actualProgress?: number; actual?: number },
+  opsi?: {
+    bac?: number; planned?: number; actualProgress?: number; actual?: number;
+    pengadaan?: unknown;
+  },
 ): Promise<SisiProyek> {
   if (!activities.length) {
     return { ok: false, error: "Belum ada aktivitas pekerjaan.", sel: [] };
@@ -289,14 +292,39 @@ export async function hitungProyek(
       });
     }
 
-    // Kolom yang mesinnya memang belum ada — disebut terang-terangan.
-    sel.push({
-      label: "Pengadaan (PO, termin vendor)",
-      value: "",
-      status: "belum",
-      source: "—",
-      note: "Belum ada mesin pengadaan di repositori ini.",
-    });
+    // Pengadaan: sekarang ada mesinnya (cengine.procurement).
+    if (opsi?.pengadaan) {
+      const pg = await api.procurementEvaluate<{
+        evaluated: number; accepted: number; rejected_count: number;
+        items_without_valid_offer: string[]; winners: Record<string, unknown>;
+      }>(opsi.pengadaan);
+      sel.push({
+        label: "Pengadaan: penawaran sah",
+        value: `${pg.accepted} dari ${pg.evaluated}`,
+        source: "POST /api/procurement/evaluate",
+        status: "ada",
+        note: pg.rejected_count
+          ? `${pg.rejected_count} penawaran ditolak dengan alasan tertulis.`
+          : "Semua penawaran memenuhi syarat.",
+      });
+      if (pg.items_without_valid_offer.length) {
+        sel.push({
+          label: "Pengadaan: item tanpa penawaran sah",
+          value: String(pg.items_without_valid_offer.length),
+          source: "POST /api/procurement/evaluate",
+          status: "ada",
+          note: "Item ini tidak masuk PO — lingkup pengadaan belum lengkap.",
+        });
+      }
+    } else {
+      sel.push({
+        label: "Pengadaan (PO, termin vendor)",
+        value: "",
+        status: "manual",
+        source: "POST /api/procurement/evaluate",
+        note: "Isi vendor & penawaran untuk menghitung. Mesinnya sudah ada.",
+      });
+    }
     sel.push({
       label: "Arus kas & termin pembayaran",
       value: "",

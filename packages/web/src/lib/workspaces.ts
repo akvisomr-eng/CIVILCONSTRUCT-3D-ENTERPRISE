@@ -30,6 +30,7 @@ export type CenterView =
   | "drone"
   | "copilot"
   | "sap"
+  | "pengadaan"
   | "seismic"
   | "epm"
   | "survey"
@@ -863,6 +864,31 @@ export const WORKSPACES: Workspace[] = [
       "Stabilitas tekuk (buckling) belum dihitung lembar ini",
     ],
     view: "sap",
+  },
+  {
+    no: 33,
+    id: "pengadaan",
+    name: "Pengadaan — Penawaran, PO, Penerimaan",
+    nameEn: "Procurement — Offers, PO, Receipts",
+    group: "Biaya & Produksi",
+    status: "sebagian",
+    summary:
+      "Saring penawaran (termurah BELUM tentu menang), susun PO, rekonsiliasi penerimaan, termin pembayaran, dan arus kas pengadaan.",
+    done: [
+      "Penawaran ditolak dengan alasan tertulis: vendor belum terverifikasi, kedaluwarsa, atau qty tidak sanggup",
+      "Pemenang = harga terendah di antara yang memenuhi syarat, bukan harga terendah keseluruhan",
+      "PO: qty x harga pemenang + overhead + PPN, dengan rincian per vendor",
+      "Penerimaan vs pesanan: kekurangan dilaporkan, PO tidak ditutup sebelum sisa jelas",
+      "Termin pembayaran wajib berjumlah tepat 100%; residu pembulatan tidak hilang diam-diam",
+      "Arus kas: komitmen (PO) vs realisasi, per bulan, terhadap tanggal acuan",
+    ],
+    gaps: [
+      "Jadwal pengiriman bertahap (delivery schedule) belum ada",
+      "Evaluasi vendor (kualitas, kinerja) sengaja tidak dinilai — keputusan manusia",
+      "Retensi/jaminan pelaksanaan belum dihitung",
+      "Integrasi PO ke jurnal keuangan belum ada",
+    ],
+    view: "pengadaan",
   },
 ];
 

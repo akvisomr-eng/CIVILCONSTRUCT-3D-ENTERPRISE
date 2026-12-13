@@ -714,6 +714,22 @@ export const api = {
   designSteel: (body: Record<string, number>) =>
     fetch(`${API}/api/design/steel`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<Record<string, unknown>>),
+  // ---- pengadaan (#33) ----
+  procurementEvaluate: <T,>(body: unknown) =>
+    fetch(`${API}/api/procurement/evaluate`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  procurementPo: <T,>(body: unknown) =>
+    fetch(`${API}/api/procurement/po`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  procurementReconcile: <T,>(body: unknown) =>
+    fetch(`${API}/api/procurement/reconcile`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  procurementPayment: <T,>(body: unknown) =>
+    fetch(`${API}/api/procurement/payment`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  procurementCashflow: <T,>(body: unknown) =>
+    fetch(`${API}/api/procurement/cashflow`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
   // Geser pons pelat (SNI 2847:2019 22.6). `demand` dalam kN; rute -> N.
   designPunching: (body: Record<string, number>) =>
     fetch(`${API}/api/design/punching`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })

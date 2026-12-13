@@ -154,6 +154,33 @@ Layar **tidak** boleh mengalikan sendiri — satu tempat, satu kebenaran.
 Penampang over-reinforced atau transisi mengembalikan `warnings[]` — hasilnya
 tidak disajikan seolah aman.
 
+### Pengadaan (`/api/procurement/*`)
+
+| Rute | Guna |
+|---|---|
+| `POST /api/procurement/evaluate` | saring penawaran, pilih pemenang per item |
+| `POST /api/procurement/po` | susun PO dari baris pemenang |
+| `POST /api/procurement/reconcile` | penerimaan vs pesanan |
+| `POST /api/procurement/payment` | termin pembayaran (wajib 100%) |
+| `POST /api/procurement/cashflow` | komitmen vs realisasi per bulan |
+
+**Aturan yang menentukan uang perusahaan.** Pemenang adalah harga terendah
+**di antara penawaran yang memenuhi syarat** — bukan harga terendah
+keseluruhan. Penawaran ditolak, dengan alasan tertulis, bila: vendor tidak
+terdaftar atau belum diverifikasi (`registered` kosong), `valid_until` kosong
+atau lebih awal dari `as_of`, atau qty penawaran kurang dari `required`.
+Karena itu penawaran yang paling murah bisa kalah, dan alasannya harus bisa
+ditunjukkan ke auditor.
+
+**Tanggal wajib `YYYY-MM-DD`.** `12-12-2026` ditolak sebagai ambigu: tanpa
+pemeriksaan tahun 4 digit, urutan tanggal bisa dibaca terbalik dan membuat
+penawaran yang masih berlaku dianggap kedaluwarsa. Bulan/hari juga diperiksa
+rentangnya.
+
+**Termin wajib berjumlah tepat 100%.** Selisih pembulatan rupiah dilaporkan
+sebagai `rounding_residual`, tidak dihapus diam-diam. Penerimaan yang kurang
+menghasilkan `complete: false` dan `outstanding` — PO tidak dianggap selesai.
+
 ### `POST /api/design/punching`
 SNI 2847:2019 22.6. `{"fc":30,"d":200,"b1":400,"b2":400,"demand":500000}`
 
@@ -1208,9 +1235,9 @@ Body: `{"engine": <keluaran mesin apa adanya>, "inputs": {...}}`.
   penanggung jawab".
 - `400` bila `engine` tidak dikirim — agen bukan kalkulator.
 
-Tersedia sekarang (9): `concrete` (#10), `steel`, `geotech` (#11),
+Tersedia sekarang (10): `concrete` (#10), `steel`, `geotech` (#11),
 `foundation` (#12), `hydraulics` (#17), `survey` (#02), `cost` (#23/#24),
-`schedule` (#19), `twin` (#20). Menambah modul = satu fungsi `_analyse_*` lalu
+`schedule` (#19), `twin` (#20), `procurement` (#33). Menambah modul = satu fungsi `_analyse_*` lalu
 `register(...)` di `cengine/agent_modules.py`; gerbangnya otomatis ikut.
 
 **Lembar SAP per pekerjaan (#32).** Dua arti "SAP" menempel pada satu

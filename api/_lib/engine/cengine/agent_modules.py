@@ -611,6 +611,89 @@ TWIN = register(ModuleAgent(
 ))
 
 
+# --------------------------------------------------------------------------- #
+# #33 Pengadaan — penawaran, PO, penerimaan
+# --------------------------------------------------------------------------- #
+def _analyse_procurement(payload: Dict[str, Any]) -> Tuple[List[Finding], List[Advice]]:
+    """Pengadaan: berapa penawaran ditolak, sisa kewajiban, kelengkapan terima.
+
+    Agen tidak menilai kualitas vendor dan tidak memilih pemenang — mesin sudah
+    memilih. Agen hanya membaca konsekuensi angka itu untuk laporan.
+    """
+    engine = payload.get("engine") or {}
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+
+    if "evaluated" in engine:
+        findings.append(Finding(
+            key="evaluated", label="Penawaran dievaluasi", value=engine.get("evaluated"),
+            unit="penawaran", source="cengine.procurement.evaluate_offers",
+        ))
+        findings.append(Finding(
+            key="accepted", label="Penawaran sah", value=engine.get("accepted"),
+            unit="penawaran", source="cengine.procurement.evaluate_offers",
+        ))
+        rej = int(engine.get("rejected_count") or 0)
+        if rej:
+            findings.append(Finding(
+                key="rejected", label="Penawaran ditolak", value=rej,
+                unit="penawaran", source="cengine.procurement.evaluate_offers",
+                level="warn",
+                detail="Setiap penolakan menyebut alasan tertulis di laporan mesin.",
+            ))
+            advice.append(Advice(
+                action="Lampirkan alasan penolakan pada berita acara pemilihan.",
+                rationale=(f"{rej} penawaran ditolak. Tanpa alasan tertulis, pemilihan vendor "
+                           "tidak dapat dipertanggungjawabkan ke auditor."),
+                priority=1,
+            ))
+        kosong = engine.get("items_without_valid_offer") or []
+        if kosong:
+            findings.append(Finding(
+                key="tanpa_penawaran", label="Item tanpa penawaran sah",
+                value=len(kosong), unit="item",
+                source="cengine.procurement.evaluate_offers", level="crit",
+            ))
+            advice.append(Advice(
+                action="Ulangi tender atau tunjuk penyedia untuk item tanpa penawaran sah.",
+                rationale=("Item tersebut tidak masuk PO, sehingga lingkup pengadaan belum "
+                           "lengkap dan jadwal pekerjaan berisiko tertunda."),
+                priority=1,
+            ))
+
+    if "outstanding" in engine:  # reconcile atau cashflow
+        sisa = float(engine.get("outstanding") or 0.0)
+        findings.append(Finding(
+            key="outstanding", label="Sisa kewajiban pengadaan", value=round(sisa, 2),
+            unit="Rp", source="cengine.procurement",
+            level="warn" if sisa > 0 else "info",
+            detail="Komitmen PO dikurangi barang yang sudah diterima.",
+        ))
+        if engine.get("complete") is False:
+            advice.append(Advice(
+                action="Jangan tutup PO sebelum sisa penerimaan diselesaikan atau diadendum.",
+                rationale=("Penerimaan belum lengkap; menutup PO sekarang menyembunyikan "
+                           "kekurangan yang masih menjadi kewajiban vendor."),
+                priority=1,
+            ))
+
+    if not findings:
+        findings.append(Finding(key="kosong", label="Tidak ada besaran terbaca",
+                                value="keluaran mesin tidak dikenal", level="warn"))
+    return findings, advice
+
+
+PROCUREMENT = register(ModuleAgent(
+    key="procurement",
+    title="Pengadaan & Pengendalian Komitmen",
+    role="penilai kelayakan penawaran, komitmen PO, dan kelengkapan penerimaan",
+    standards=["Kaidah pemilihan penyedia (harga terendah di antara yang memenuhi syarat)",
+               "Pengendalian komitmen vs realisasi"],
+    analyse=_analyse_procurement,
+))
+
+
+
 def register_all() -> None:
     """Pastikan semua agen modul terdaftar (dipanggil sekali saat impor)."""
     return None
