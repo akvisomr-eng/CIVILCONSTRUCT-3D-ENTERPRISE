@@ -24,7 +24,7 @@ import math
 import numpy as np
 from dataclasses import asdict, is_dataclass  # noqa: E402
 
-from cengine import (ahsp, ar, bim, cad2d, concrete, copilot, cost, demo_projects, dxf, fabrication,  # noqa: E402
+from cengine import (ahsp, ar, bim, cad2d, concrete, copilot, cost, demo_projects, design_import, dxf, fabrication,  # noqa: E402
                      epm, geotech, hydraulics, ifc, pointcloud, quality, rbac, road,
                      schedule4d, seismic, sections, standards, steel, terrain, twin)
 from cengine.model import model_from_dict, model_to_dict  # noqa: E402
@@ -1249,6 +1249,148 @@ def _ifc_demo_summary(_p, _q, _b, _body):
     return 200, clean(_ifc_summary(imp))
 
 
+# ---------------------------------------------------------------------------
+# Impor desain lantai: DXF → ruang → 3D → BOQ → RAB
+# ---------------------------------------------------------------------------
+_DESIGN_MAX = 12_000_000
+
+
+def _dxf_text(body):
+    """Ambil teks DXF dari body; tolak yang bukan teks dengan pesan jelas.
+
+    Nama fungsi sengaja BUKAN ``_design_body``: nama itu sudah dipakai helper
+    validasi body untuk rute jalan/hidraulika, dan menimpanya membuat 15 rute
+    itu gagal dengan ``TypeError`` — kesalahan yang tertangkap tes, tetapi
+    tidak akan terlihat sampai rute tersebut dipanggil.
+    """
+    if not body or not isinstance(body.get("dxf"), str):
+        raise ApiError(
+            400,
+            "Field 'dxf' wajib berisi TEKS berkas DXF. Berkas .dwg tidak "
+            "dapat dibaca: buka di AutoCAD/LibreCAD lalu simpan ulang sebagai "
+            "DXF ASCII dan kirim isi berkasnya.")
+    text = body["dxf"]
+    if len(text) > _DESIGN_MAX:
+        raise ApiError(413, f"berkas DXF melebihi batas {_DESIGN_MAX // 1_000_000} MB")
+    return text
+
+
+def _design_params(body):
+    def _num(key, default=None):
+        v = body.get(key)
+        if v is None:
+            return default
+        try:
+            return float(v)
+        except (TypeError, ValueError):
+            raise ApiError(400, f"'{key}' harus bilangan, diberikan {v!r}")
+
+    height = _num("wall_height_mm", 3000.0)
+    if height is not None and height <= 0:
+        raise ApiError(400, "wall_height_mm harus > 0")
+    thickness = _num("wall_thickness_mm")
+    if thickness is not None and thickness <= 0:
+        raise ApiError(400, "wall_thickness_mm harus > 0")
+    return {
+        "level": str(body.get("level") or "Lantai 1"),
+        "elevation": _num("elevation", 0.0) or 0.0,
+        "units": body.get("units") or None,
+        "wall_thickness_mm": thickness,
+        "wall_height_mm": height,
+        "snap_tolerance_mm": _num("snap_tolerance_mm", 0.5) or 0.0,
+    }
+
+
+def _design_analyse(body):
+    text = _dxf_text(body)
+    params = _design_params(body)
+    try:
+        imp, model = design_import.analyse_dxf(text, **params)
+    except design_import.ImportError_ as e:
+        raise ApiError(400, f"DXF tidak dapat dibaca: {e}")
+    except Exception as e:  # noqa: BLE001 - masukan pengguna
+        raise ApiError(400, f"DXF tidak sah: {e}")
+    return imp, model
+
+
+@route("GET", "api/design/dxf/sample")
+def _design_sample(_p, _q, _b, _body):
+    """Contoh DXF 3 ruang (SINTETIS) untuk mencoba alur impor tanpa CAD."""
+    return 200, RawFile(design_import.sample_dxf(), "application/dxf",
+                        "contoh-denah-3-ruang.dxf")
+
+
+@route("POST", "api/design/dxf/analyse")
+def _design_analyse_route(_p, _q, _b, body):
+    """Baca denah: ruang, dinding, satuan terbaca, dan apa yang belum terhitung."""
+    imp, model = _design_analyse(body)
+    boq = design_import.quantity_to_boq(imp)
+    return 200, clean({
+        "ok": True,
+        "units": {"name": imp.units.name, "per_mm": imp.units.factor,
+                  "source": imp.units.source, "raw": imp.units.raw_insunits},
+        "spaces": [{"name": s.name, "named": s.named, "area_m2": s.area_m2,
+                    "perimeter_m": s.perimeter_m, "centroid_m": s.centroid_m,
+                    "vertex_count": len(s.polygon_mm)} for s in imp.spaces],
+        "walls": imp.stats["walls_with_thickness"],
+        "walls_without_thickness": imp.unresolved,
+        "thickness_hint_mm": imp.thickness_hint_mm,
+        "open_chains": imp.open_chains,
+        "skipped_entities": imp.skipped_entities,
+        "stats": imp.stats,
+        "boq": boq,
+        "note": ("Angka berasal dari geometri DXF. Dinding tanpa ketebalan "
+                 "TIDAK dihitung dan muncul di walls_without_thickness."),
+    })
+
+
+@route("POST", "api/design/dxf/model3d")
+def _design_model3d_route(_p, _q, _b, body):
+    """Geometri untuk viewport 3D: dinding, lantai, batas kamera."""
+    imp, model = _design_analyse(body)
+    return 200, clean({"ok": True, **design_import.model_3d(imp, model)})
+
+
+@route("POST", "api/design/dxf/boq")
+def _design_boq_route(_p, _q, _b, body):
+    imp, _model = _design_analyse(body)
+    return 200, clean({"ok": True, **design_import.quantity_to_boq(imp)})
+
+
+@route("POST", "api/design/dxf/rab")
+def _design_rab_route(_p, _q, _b, body):
+    """BOQ → RAB memakai master harga dan AHSP yang DIKIRIM pengguna.
+
+    Harga tidak pernah dikarang di server: tanpa `master`/`items`, jawabannya
+    400 yang menyebutkan apa yang kurang.
+    """
+    imp, _model = _design_analyse(body)
+    if not isinstance(body.get("master"), dict):
+        raise ApiError(400, "Field 'master' wajib: harga bahan/upah/alat "
+                            "milik pengguna. Server tidak mengarang harga.")
+    if not isinstance(body.get("items"), list) or not body["items"]:
+        raise ApiError(400, "Field 'items' wajib: daftar AHSP (koefisien) "
+                            "yang akan dipakai menghitung volume.")
+    try:
+        master = ahsp.PriceMaster.from_dict(body["master"])
+        items = [ahsp.AhspItem.from_dict(it) for it in body["items"]]
+    except (ahsp.PriceError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"master/AHSP tidak sah: {e}")
+    mapping = body.get("mapping")
+    if mapping is not None and not isinstance(mapping, dict):
+        raise ApiError(400, "Field 'mapping' harus objek {kode BOQ: kode AHSP}")
+    try:
+        out = design_import.rab_from_import(
+            imp, items=items, master=master,
+            overhead_pct=float(body.get("overhead_pct") or 0.0),
+            ppn_pct=float(body.get("ppn_pct") or 0.0),
+            slab_thickness_m=float(body.get("slab_thickness_m") or 0.12),
+            mapping={str(k): str(v) for k, v in (mapping or {}).items()})
+    except (ahsp.PriceError, KeyError, TypeError, ValueError) as e:
+        raise ApiError(400, f"RAB tidak dapat dihitung: {e}")
+    return 200, clean({"ok": True, **out})
+
+
 @route("POST", "api/bim/import/ifc")
 def _ifc_import(_p, _q, _b, body):
     """Impor IFC dari teks STEP.
@@ -2131,10 +2273,19 @@ class handler(BaseHTTPRequestHandler):
                         self._json(status, payload)
                 except ApiError as e:
                     self._json(e.status, {"detail": e.detail})
-                except Exception as e:  # galat tak terduga tetap dilaporkan jujur
+                except Exception as e:  # noqa: BLE001 - galat tak terduga
+                    # Traceback dicatat di log server, TIDAK dikirim ke klien:
+                    # ia membocorkan struktur berkas, nama internal, dan kadang
+                    # data pengguna. Klien hanya perlu tahu bahwa ini kesalahan
+                    # server, bukan masukan mereka.
+                    import logging
+                    logging.getLogger("api").exception(
+                        "galat tak tertangani pada %s /%s", method, path)
                     self._json(500, {
-                        "detail": f"Kesalahan server: {e}",
-                        "trace": traceback.format_exc()[-600:],
+                        "detail": (f"Kesalahan internal server saat memproses "
+                                   f"{method} /{path}. Ini bukan kesalahan "
+                                   "masukan Anda — silakan laporkan dengan "
+                                   "waktu kejadian."),
                     })
                 return
 

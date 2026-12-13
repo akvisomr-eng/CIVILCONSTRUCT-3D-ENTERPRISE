@@ -255,10 +255,10 @@ const cards = [...doc.querySelectorAll("[data-workspace]")];
     seen.set(viewKey, list);
   }
   const kembar = [...seen.entries()].filter(([, names]) => names.length > 1);
-  // Kartu yang diperiksa harus 28: bila selektornya gagal, tes ini TIDAK boleh
+  // Kartu yang diperiksa harus 31: bila selektornya gagal, tes ini TIDAK boleh
   // lolos diam-diam dengan "0 layar unik" — itu justru bug yang tampak hijau.
-  check(`kartu katalog terbaca untuk cek layar (${cards.length})`, cards.length === 30);
-  check(`tidak ada kartu yang berbagi layar (${seen.size} layar unik)`, seen.size === 30 && kembar.length === 0);
+  check(`kartu katalog terbaca untuk cek layar (${cards.length})`, cards.length === 31);
+  check(`tidak ada kartu yang berbagi layar (${seen.size} layar unik)`, seen.size === 31 && kembar.length === 0);
   if (kembar.length) console.log("   kembar:", kembar.map(([v, n]) => `${v} <- ${n.join(" / ")}`).join("; "));
 }
 
@@ -365,6 +365,80 @@ console.log("\n[13] Master data harga (#29) & Generator RAB (#30)");
     // 10 × 1.431.637,372 × 1,11 = 15.891.174,8 → dibulatkan ke rupiah utuh
     check("hitung ulang memakai volume pengguna", /15\.891\.17[45]/.test(t2));
     check("tidak ada galat 'undefined' di layar", !/Cannot read properties of undefined/.test(t2));
+  }
+}
+
+
+console.log("\n[14] Impor Desain Lantai (#31) — DXF → BOQ → RAB");
+{
+  const catalogBtn = [...doc.querySelectorAll("button")].find((b) => /Ruang Kerja/.test(b.textContent));
+  if (catalogBtn) { catalogBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true })); await sleep(400); }
+  const card = [...doc.querySelectorAll("[data-workspace]")].find((c) => c.getAttribute("data-workspace") === "design-import");
+  check("kartu #31 ada di katalog", !!card);
+  if (card) {
+    [...card.querySelectorAll("button")].find((b) => /Buka layar/i.test(b.textContent))
+      ?.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+    await sleep(500);
+    const t0 = text();
+    check("layar impor desain terbuka", /Impor Desain Lantai/.test(t0));
+    check("layar menyatakan .dwg tidak dibaca", /dwg tidak dapat dibaca|DWG belum|\.dwg/i.test(t0));
+
+    // DXF nyata: 5×4 m, satuan mm, satu ruang berlabel.
+    const dxf = [
+      "0","SECTION","2","HEADER","9","$INSUNITS","70","4","0","ENDSEC",
+      "0","SECTION","2","ENTITIES",
+      "0","LWPOLYLINE","8","DINDING","90","4","70","1",
+      "10","0","20","0","10","5000","20","0","10","5000","20","4000","10","0","20","4000",
+      "0","TEXT","8","TEKS","10","2000","20","2000","40","150","1","RUANG TAMU",
+      "0","ENDSEC","0","EOF",
+    ].join("\n") + "\n";
+
+    const ta = doc.querySelector('[aria-label="Isi DXF"]');
+    if (ta) {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value").set;
+      setter.call(ta, dxf);
+      ta.dispatchEvent(new window.Event("input", { bubbles: true }));
+      await sleep(150);
+    }
+    const thk = doc.querySelector('[aria-label="Tebal dinding"]');
+    if (thk) {
+      const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value").set;
+      setter.call(thk, "150");
+      thk.dispatchEvent(new window.Event("input", { bubbles: true }));
+      await sleep(120);
+    }
+    const analyse = [...doc.querySelectorAll("button")].find((b) => /Analisa denah/.test(b.textContent));
+    check("tombol analisa ada", !!analyse);
+    if (analyse) {
+      analyse.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+      await sleep(2000);
+      const t1 = text();
+      check("ruang terbaca dari DXF", /RUANG TAMU/.test(t1));
+      // 5 × 4 m = 20 m²
+      check("luas lantai 20 m² muncul", /20,00\s*m²/.test(t1));
+      check("satuan terbaca dilaporkan", /milimeter/.test(t1));
+      check("BOQ terisi", /BOQ-LANTAI/.test(t1));
+
+      // RAB tanpa master harus menolak, bukan mengarang harga
+      const rabBtn = [...doc.querySelectorAll("button")].find((b) => /Hitung RAB/.test(b.textContent));
+      check("tombol hitung RAB nonaktif tanpa master harga",
+        !!rabBtn && rabBtn.disabled === true);
+
+      const masterBtn = [...doc.querySelectorAll("button")].find((b) => /Muat master harga contoh/.test(b.textContent));
+      if (masterBtn) {
+        masterBtn.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+        await sleep(1200);
+        check("peringatan harga sintetis tampil", /SINTETIS/.test(text()));
+        const rab2 = [...doc.querySelectorAll("button")].find((b) => /Hitung RAB/.test(b.textContent));
+        if (rab2 && !rab2.disabled) {
+          rab2.dispatchEvent(new window.MouseEvent("click", { bubbles: true }));
+          await sleep(2500);
+          const t2 = text();
+          check("RAB terhitung dari DXF + harga master", /Grand total/.test(t2) && /Rp\s[\d.]+/.test(t2));
+          check("pekerjaan tanpa padanan AHSP dilaporkan", /Tidak masuk RAB/.test(t2));
+        }
+      }
+    }
   }
 }
 

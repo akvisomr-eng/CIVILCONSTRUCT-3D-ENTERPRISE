@@ -394,6 +394,83 @@ export interface ProjectFull extends ProjectSummary {
 }
 
 // ---------- helpers ----------
+
+// ---------- impor desain lantai: DXF → 3D → BOQ → RAB (#31) ----------
+export interface DesignUnit {
+  name: string; per_mm: number; source: string; raw: number | null;
+}
+
+export interface DesignSpace {
+  name: string; named: boolean; area_m2: number; perimeter_m: number;
+  centroid_m: [number, number]; vertex_count: number;
+}
+
+export interface DesignUnresolvedWall {
+  layer: string; start: [number, number]; end: [number, number];
+  length_mm?: number; reason: string;
+}
+
+export interface DesignOpenChain {
+  start: [number, number]; end: [number, number];
+  segments: number; gap: number;
+}
+
+export interface DesignBoqLine {
+  code: string; description: string; unit: string;
+  quantity: number; basis: string;
+}
+
+export interface DesignBoq {
+  wall_length_m: number; wall_volume_m3: number; slab_area_m2: number;
+  wall_height_m: number; lines: DesignBoqLine[];
+  skipped_walls: { reason?: string; length_mm?: number; layer?: string }[];
+  space_count: number; rule: string;
+}
+
+export interface DesignAnalyseResult {
+  ok: boolean;
+  units: DesignUnit;
+  spaces: DesignSpace[];
+  walls: number;
+  walls_without_thickness: DesignUnresolvedWall[];
+  thickness_hint_mm: number | null;
+  open_chains: DesignOpenChain[];
+  skipped_entities: string[];
+  stats: Record<string, number | string[] | number[]>;
+  boq: DesignBoq;
+  note: string;
+}
+
+export interface DesignWall3D {
+  name: string; level: string; start: [number, number]; end: [number, number];
+  thickness_mm: number; height_mm: number; length_m: number; material: string;
+}
+export interface DesignSlab3D {
+  name: string; level: string; polygon: [number, number][];
+  thickness_mm: number; area_m2: number;
+}
+export interface DesignModel3D {
+  ok: boolean; level: string;
+  walls: DesignWall3D[]; slabs: DesignSlab3D[];
+  spaces: { name: string; area_m2: number; named: boolean }[];
+  bounds_mm: { min_x: number; max_x: number; min_y: number; max_y: number; height: number };
+  note: string;
+}
+
+export interface DesignRabResult {
+  ok: boolean;
+  rows: { code: string; name: string; unit: string; volume: number;
+          hsp: number; amount: number; ahsp_code: string }[];
+  subtotal: number; overhead_pct: number; overhead: number;
+  ppn_pct: number; ppn: number; grand_total: number;
+  matched: { boq_code: string; ahsp_code: string; quantity: number; unit: string }[];
+  unmapped: { boq_code: string; quantity: number; unit: string; reason: string }[];
+  boq: DesignBoq;
+  slab_thickness_m: number;
+  warnings: string[];
+  rule: string;
+}
+
 async function j<T>(res: Response): Promise<T> {
   if (!res.ok) {
     const body = await res.text();
@@ -607,6 +684,26 @@ export const api = {
   dxfSummary: () => fetch(`${API}/api/cad2d/demo/dxf/summary`).then(j<DxfSummary>),
   /** URL unduhan langsung — dipakai sebagai href tombol, bukan fetch. */
   dxfDownloadUrl: () => `${API}/api/cad2d/demo/dxf`,
+
+
+  // ---- impor desain lantai (#31) ----
+  /** URL unduhan contoh DXF (dipakai sebagai href, bukan fetch). */
+  designSampleUrl: () => `${API}/api/design/dxf/sample`,
+
+  designAnalyse: (body: Record<string, unknown>) =>
+    fetch(`${API}/api/design/dxf/analyse`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
+    }).then(j<DesignAnalyseResult>),
+
+  designModel3d: (body: Record<string, unknown>) =>
+    fetch(`${API}/api/design/dxf/model3d`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
+    }).then(j<DesignModel3D>),
+
+  designRab: (body: Record<string, unknown>) =>
+    fetch(`${API}/api/design/dxf/rab`, {
+      method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body),
+    }).then(j<DesignRabResult>),
 
   // ---- impor IFC (#7 BIM) ----
   ifcDemoSummary: () => fetch(`${API}/api/bim/demo/ifc/summary`).then(j<IfcSummary>),

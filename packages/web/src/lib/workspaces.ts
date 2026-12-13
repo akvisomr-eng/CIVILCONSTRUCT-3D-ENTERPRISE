@@ -14,6 +14,7 @@ export type CenterView =
   | "terrain"
   | "standards"
   | "bim-import"
+  | "design-import"
   | "cad-export"
   | "foundation"
   | "hydraulics"
@@ -804,6 +805,36 @@ export const WORKSPACES: Workspace[] = [
       "Tarik volume otomatis dari model BIM (#07/#23)",
     ],
     view: "rab",
+  },
+  {
+    no: 31,
+    id: "design-import",
+    name: "Impor Desain Lantai",
+    nameEn: "Floor Plan Import (DXF → 3D → BOQ → RAB)",
+    group: "BIM & Model",
+    status: "sebagian",
+    summary:
+      "Baca denah DXF, rangkai ruang tertutup, bangun model 3D, ambil kuantitas, lalu susun RAB dengan harga Anda sendiri. Berkas DWG ditolak dengan jalan keluarnya, bukan ditebak.",
+    done: [
+      "DXF ASCII dari CAD mana pun: LINE, LWPOLYLINE, POLYLINE, ARC, CIRCLE, TEXT/MTEXT",
+      "BLOCK + INSERT (skala, rotasi) dan larik MINSERT ikut diperluas",
+      "Satuan dari $INSUNITS (mm/cm/m/in/ft) atau ditentukan pengguna; tanpa satuan = ditolak",
+      "Ruang tertutup dirangkai dari garis, toleransi snap dapat diatur",
+      "Nama ruang dari teks di dalamnya; tanpa teks diberi nomor dan ditandai",
+      "Garis yang tidak menutup dilaporkan beserta besar celahnya",
+      "Dinding: tebal dari teks/parameter; tanpa tebal tidak dihitung dan dilaporkan",
+      "Model 3D dinding + pelat dari geometri yang sama",
+      "BOQ: luas lantai, volume dinding, luas plester",
+      "RAB: BOQ × AHSP × master harga pengguna, overhead + PPN",
+    ],
+    gaps: [
+      "Berkas DWG (biner, tertutup) — harus diekspor ke DXF lebih dulu",
+      "Bukaan pintu/jendela belum dipotong dari luas dinding",
+      "Atap, tangga, dan pembesian belum diambil dari gambar",
+      "Multi-lantai dari beberapa berkas sekaligus",
+      "Lapisan/konvensi dinding khusus per kantor (bisa diatur manual, belum tersimpan)",
+    ],
+    view: "design-import",
   },
 ];
 

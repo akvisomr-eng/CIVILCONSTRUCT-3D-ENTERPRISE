@@ -728,6 +728,79 @@ alasan, bukan `0`, karena nol terbaca sebagai nilai nyata.
 
 ---
 
+## Impor desain lantai dari DXF (#31)
+
+Empat rute, semuanya `POST` dengan body JSON berisi teks berkas:
+
+| Rute | Hasil |
+|---|---|
+| `/api/design/dxf/analyse` | satuan, ruang, dinding, garis yang tidak menutup, BOQ |
+| `/api/design/dxf/model3d` | dinding + pelat untuk viewport 3D |
+| `/api/design/dxf/boq` | kuantitas saja |
+| `/api/design/dxf/rab` | BOQ × AHSP × **master harga pengguna** |
+
+Body: `{"dxf": "<teks DXF ASCII>", "wall_thickness_mm": 150,
+"wall_height_mm": 3000, "units": "mm"|null, "slab_thickness_m": 0.12}`.
+Untuk `rab` tambah `master`, `items`, `overhead_pct`, `ppn_pct`, `mapping`.
+
+### Yang dibaca
+
+`LINE`, `LWPOLYLINE`, `POLYLINE`+`VERTEX`, `ARC`, `CIRCLE`, `ELLIPSE`,
+`TEXT`/`MTEXT`, **`BLOCK`/`INSERT` (dengan skala, rotasi) dan larik
+`MINSERT`**. Entitas yang tidak dikenal **dilaporkan** di `skipped_entities`;
+INSERT tanpa definisi blok dilaporkan sebagai
+`INSERT:<nama> (blok tidak ditemukan)`.
+
+Definisi blok dibaca dari section `BLOCKS` **maupun** dari dalam `ENTITIES`,
+karena sebagian ekspor CAD menaruhnya di sana.
+
+### Satuan
+
+Dari `$INSUNITS` (1=inci, 2=kaki, 4=mm, 5=cm, 6=m, 14=dm) atau parameter
+`units`. `$INSUNITS` kosong/0 → **400**. Koordinat DXF tidak punya satuan
+bawaan; berkas meter yang dibaca sebagai milimeter menghasilkan luas
+1.000.000× terlalu besar tanpa satu pun galat, jadi menebak bukan pilihan.
+
+### Ruang dan dinding — batas yang dipegang
+
+* Ruang = loop **tertutup** dari garis/polyline, diurutkan dari terbesar; loop
+  yang termuat di loop lain dibuang. Toleransi snap (`snap_tolerance_mm`,
+  bawaan 0,5 mm) menyatukan ujung yang meleset karena snap CAD.
+* Rantai yang tidak menutup dilaporkan di `open_chains` **beserta besar
+  celahnya** — bukti garis putus, bukan bukti ruang tidak ada.
+* Nama ruang hanya dari teks di dalamnya. Tanpa teks: `RUANG-01` dan
+  `named=false`. Menamai "Kamar Tidur" dari luas adalah karangan.
+* Ketebalan dinding dari `wall_thickness_mm` atau teks seperti
+  `DINDING 150`/`200` di dekat garis. Tanpa ketebalan: dinding **tidak
+  menghasilkan volume** dan muncul di `walls_without_thickness` dengan
+  panjangnya. `thickness_hint_mm` menawarkan nilai yang terbaca agar pengguna
+  dapat menerapkannya.
+
+### RAB
+
+`rab_from_import` menghitung kuantitas BOQ → volume AHSP → HSP → overhead →
+PPN. Pemetaan default memakai kata kunci (`BETON`, `DINDING`, `PLESTER`);
+`mapping` eksplisit (`{"BOQ-LANTAI": "AHSP-BESI"}`) menang atas kata kunci.
+Pekerjaan tanpa padanan **dilewati** dan dilaporkan di `unmapped` — menambah
+baris tanpa AHSP berarti mengarang harga.
+
+Tanpa `master`/`items` jawabannya **400** yang menyebut apa yang kurang.
+
+### Bukti numerik
+
+Dari DXF 5×4 m (mm), tebal dinding 150 mm: luas **20,0 m²** → beton
+20 × 0,12 = **2,4 m³** → HSP 1.431.637,372 × 2,4 × 1,10 (overhead) × 1,11
+(PPN) = **Rp 4.195.270,15**, cocok dengan hitungan manual.
+
+### Yang belum
+
+`.dwg` (biner, tertutup) ditolak dengan pesan yang menyebut jalan keluarnya
+(simpan ulang sebagai DXF ASCII). Bukaan pintu/jendela dikenali sebagai blok
+tetapi belum dipotong dari luas dinding karena konvensi lapisannya tidak
+standar. Atap, tangga, dan pembesian belum diambil dari gambar.
+
+---
+
 ## Riwayat versi master harga (#29)
 
 Butuh identitas (`X-User-Id`, `X-Organization-Id`, `X-Role`) dan Supabase

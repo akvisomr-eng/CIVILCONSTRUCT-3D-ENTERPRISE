@@ -54,6 +54,35 @@ __all__ = [
 ]
 
 
+def _req_str(d: Dict[str, object], key: str) -> str:
+    val = d.get(key)
+    if not isinstance(val, str) or not val.strip():
+        raise PriceError(f"field '{key}' wajib diisi")
+    return val
+
+
+def _req_num(d: Dict[str, object], key: str) -> float:
+    val = d.get(key)
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise PriceError(f"field '{key}' harus bilangan")
+    return float(val)
+
+
+def _opt_num(d: Dict[str, object], key: str) -> Optional[float]:
+    val = d.get(key)
+    if val is None:
+        return None
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        raise PriceError(f"field '{key}' harus bilangan atau null")
+    return float(val)
+
+
+def _check_obj(d: object, what: str) -> Dict[str, object]:
+    if not isinstance(d, dict):
+        raise PriceError(f"{what} harus berupa objek, diberikan {type(d).__name__}")
+    return d
+
+
 class PriceError(ValueError):
     """Data harga/AHSP tidak sah atau tidak lengkap."""
 
@@ -124,6 +153,26 @@ class Material:
             "loss_pct": self.loss_pct,
         }
 
+    @classmethod
+    def from_dict(cls, d: Dict[str, object]) -> "Material":
+        d = _check_obj(d, "material")
+        # Periksa kelengkapan lebih dulu supaya pesannya menyebut FIELD yang
+        # kurang. Tanpa ini, TypeError dari dataclass bocor sebagai "missing 5
+        # required positional arguments" — pesan untuk programmer, bukan
+        # untuk teknisi yang mengunggah berkas.
+        kode = str(d.get("code") or "(tanpa kode)")
+        kurang = [k for k in ("name", "unit", "unit_price", "source", "date")
+                  if d.get(k) in (None, "")]
+        if kurang:
+            raise PriceError(
+                f"material {kode}: field wajib kosong — {', '.join(kurang)}. "
+                "Harga tanpa sumber dan tanggal tidak dapat dipertanggungjawabkan.")
+        return cls(code=_req_str(d, "code"), name=str(d.get("name") or ""),
+                   unit=_req_str(d, "unit"), unit_price=_req_num(d, "unit_price"),
+                   source=_req_str(d, "source"), date=_req_str(d, "date"),
+                   density_kg_m3=_opt_num(d, "density_kg_m3"),
+                   loss_pct=float(d.get("loss_pct") or 0.0))
+
 
 @dataclass(frozen=True)
 class Wage:
@@ -147,6 +196,13 @@ class Wage:
         return {"code": self.code, "name": self.name, "daily_rate": self.daily_rate,
                 "source": self.source, "date": self.date}
 
+    @classmethod
+    def from_dict(cls, d: Dict[str, object]) -> "Wage":
+        d = _check_obj(d, "upah")
+        return cls(code=_req_str(d, "code"), name=str(d.get("name") or ""),
+                   daily_rate=_req_num(d, "daily_rate"),
+                   source=_req_str(d, "source"), date=_req_str(d, "date"))
+
 
 @dataclass(frozen=True)
 class Tool:
@@ -169,6 +225,13 @@ class Tool:
     def as_dict(self) -> Dict[str, object]:
         return {"code": self.code, "name": self.name, "hourly_rate": self.hourly_rate,
                 "source": self.source, "date": self.date}
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, object]) -> "Tool":
+        d = _check_obj(d, "alat")
+        return cls(code=_req_str(d, "code"), name=str(d.get("name") or ""),
+                   hourly_rate=_req_num(d, "hourly_rate"),
+                   source=_req_str(d, "source"), date=_req_str(d, "date"))
 
 
 @dataclass(frozen=True)
@@ -199,6 +262,14 @@ class Transport:
                 "load_unload_per_ton": self.load_unload_per_ton,
                 "source": self.source, "date": self.date}
 
+    @classmethod
+    def from_dict(cls, d: Dict[str, object]) -> "Transport":
+        d = _check_obj(d, "angkutan")
+        return cls(code=_req_str(d, "code"), name=str(d.get("name") or ""),
+                   rate_ton_km=_req_num(d, "rate_ton_km"),
+                   load_unload_per_ton=_req_num(d, "load_unload_per_ton"),
+                   source=_req_str(d, "source"), date=_req_str(d, "date"))
+
 
 @dataclass(frozen=True)
 class ResourceUse:
@@ -218,6 +289,12 @@ class ResourceUse:
 
     def as_dict(self) -> Dict[str, object]:
         return {"kind": self.kind, "code": self.code, "coefficient": self.coefficient}
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, object]) -> "ResourceUse":
+        d = _check_obj(d, "komponen AHSP")
+        return cls(kind=_req_str(d, "kind"), code=_req_str(d, "code"),
+                   coefficient=_req_num(d, "coefficient"))
 
 
 @dataclass(frozen=True)
@@ -264,6 +341,24 @@ class AhspItem:
             "transport_code": self.transport_code, "haul_km": self.haul_km,
             "overhead_pct": self.overhead_pct, "note": self.note,
         }
+
+    @classmethod
+    def from_dict(cls, d: Dict[str, object]) -> "AhspItem":
+        d = _check_obj(d, "AHSP")
+        comps = d.get("components")
+        if not isinstance(comps, list) or not comps:
+            raise PriceError("AHSP: field 'components' wajib berisi koefisien")
+        return cls(
+            code=_req_str(d, "code"), name=str(d.get("name") or ""),
+            unit=_req_str(d, "unit"),
+            components=[ResourceUse.from_dict(c) for c in comps],
+            source=_req_str(d, "source"), date=_req_str(d, "date"),
+            transport_code=(str(d["transport_code"])
+                            if d.get("transport_code") else None),
+            haul_km=float(d.get("haul_km") or 0.0),
+            overhead_pct=float(d.get("overhead_pct") or 0.0),
+            note=str(d.get("note") or ""),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -321,16 +416,33 @@ class PriceMaster:
         }
 
     @classmethod
-    def from_dict(cls, d: dict) -> "PriceMaster":
-        try:
-            return cls(
-                materials=[Material(**m) for m in d.get("materials", [])],
-                wages=[Wage(**w) for w in d.get("wages", [])],
-                tools=[Tool(**t) for t in d.get("tools", [])],
-                transports=[Transport(**t) for t in d.get("transports", [])],
-            )
-        except TypeError as e:
-            raise PriceError(f"bentuk master data tidak sesuai: {e}")
+    def from_dict(cls, d: Dict[str, object]) -> "PriceMaster":
+        """Baca kembali master dari JSON yang dihasilkan ``as_dict``.
+
+        Memakai ``from_dict`` tiap entitas, bukan ``Material(**m)``. Versi lama
+        meneruskan kamus mentah ke dataclass, sehingga kamus yang kurang satu
+        field membocorkan ``TypeError: missing 5 required positional
+        arguments`` — pesan untuk programmer, bukan untuk teknisi yang
+        mengunggah berkas.
+        """
+        if not isinstance(d, dict):
+            raise PriceError(
+                f"master harus berupa objek, diberikan {type(d).__name__}")
+
+        def _list(key: str) -> list:
+            val = d.get(key, [])
+            if val is None:
+                return []
+            if not isinstance(val, list):
+                raise PriceError(f"field '{key}' pada master harus berupa daftar")
+            return val
+
+        return cls(
+            materials=[Material.from_dict(m) for m in _list("materials")],
+            wages=[Wage.from_dict(w) for w in _list("wages")],
+            tools=[Tool.from_dict(t) for t in _list("tools")],
+            transports=[Transport.from_dict(t) for t in _list("transports")],
+        )
 
 
 # ---------------------------------------------------------------------------
