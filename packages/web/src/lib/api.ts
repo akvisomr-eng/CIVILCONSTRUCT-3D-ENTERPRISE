@@ -137,7 +137,15 @@ export interface BqRow {
 
 export interface Bq {
   rows: BqRow[];
+  line_count?: number;
+  subtotal?: number;
+  overhead_percent?: number;
+  overhead?: number;
+  before_tax?: number;
+  tax_percent?: number;
+  tax?: number;
   total?: number;
+  by_unit?: Record<string, number>;
   notes?: string[];
 }
 
@@ -145,11 +153,14 @@ export interface TwinPoint {
   element_id: string;
   point: string;
   deviation_mm: { dx: number; dy: number; dz: number; planar: number; total: number };
-  severity: "sesuai" | "perhatian" | "kritis" | string;
+  severity: "sesuai" | "perhatian" | "menyimpang" | string;
 }
 
 export interface TwinAsBuilt {
   points: TwinPoint[];
+  count: number;
+  by_severity: Record<string, number>;
+  worst: TwinPoint | null;
   max_deviation_mm?: number;
   notes?: string[];
 }
@@ -712,9 +723,23 @@ export const api = {
     fetch(`${API}/api/agents/${key}/run`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
       .then(j<T>),
   agents: () => fetch(`${API}/api/agents/`).then(j<{ agents: { key: string; title: string; role: string; standards: string[] }[]; count: number }>),
+  // Homografi lokal->global dari titik kontrol MILIK PENGGUNA (minimal 4).
+  arRegister: <T,>(body: { control_points: { name: string; local: [number, number];
+                                            global: [number, number] }[] }) =>
+    fetch(`${API}/api/ar/register`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
   arDemoRegistration: <T,>() => fetch(`${API}/api/ar/demo/registration`).then(j<T>),
 
+  // Rencana terbang dari luas area & kamera MILIK PENGGUNA.
+  flightPlan: <T,>(body: { area_width_m: number; area_length_m: number; altitude_m: number;
+                           camera_hfov_deg: number; overlap_percent?: number; sidelap_percent?: number }) =>
+    fetch(`${API}/api/pointcloud/flight-plan`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
   pointcloudDemo: <T,>() => fetch(`${API}/api/pointcloud/demo/quality`).then(j<T>),
+  // Tinjauan kopilot atas model MILIK PENGGUNA: solver dijalankan server.
+  copilotReview: <T,>(body: { model: unknown; drift_limit?: number }) =>
+    fetch(`${API}/api/copilot/review`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
   copilotDemo: <T,>() => fetch(`${API}/api/copilot/demo`).then(j<T>),
 
   seismicSpectrum: <T,>(sds: number, sd1: number, tl = 4.0, points = 40) =>
@@ -728,6 +753,14 @@ export const api = {
   // ---- mutu (#25), K3 (#26), jadwal 4D (#19), fabrikasi (#18), biaya (#24), twin (#20) ----
   qualityInspection: () => fetch(`${API}/api/quality/inspection`).then(j<QcSummary>),
   hseHazards: () => fetch(`${API}/api/hse/hazards`).then(j<HazardRegister>),
+  // CPM dari aktivitas MILIK PENGGUNA (id, durasi, pendahulu, sumber daya).
+  scheduleCompute: <T,>(body: {
+    activities: { id: string; name?: string; duration: number;
+                  predecessors?: [string, string, number][];
+                  resources?: Record<string, number>; cost?: number }[];
+    project_start?: number;
+  }) => fetch(`${API}/api/schedule/compute`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+    .then(j<T>),
   scheduleDemo: () => fetch(`${API}/api/schedule/demo`).then(j<ScheduleResult>),
   scheduleSCurve: () => fetch(`${API}/api/schedule/demo/s-curve`).then(j<SCurve>),
   scheduleResources: () => fetch(`${API}/api/schedule/demo/resources`).then(j<ResourceHistogram>),
@@ -738,7 +771,27 @@ export const api = {
       body: JSON.stringify({ demands, stock_length, kerf }),
     }).then(j<CutResult>),
   priceBook: () => fetch(`${API}/api/cost/demo/price-book`).then(j<PriceBook>),
+  // BOQ dari harga & volume MILIK PENGGUNA. Server menolak harga tanpa
+  // sumber/tanggal, jadi layar tidak bisa diam-diam memakai harga contoh.
+  // Earned value: progres dalam PERSEN 0..100, biaya dalam rupiah.
+  costEarnedValue: <T,>(body: { bac: number; planned_progress: number;
+                               actual_progress: number; actual_cost: number }) =>
+    fetch(`${API}/api/cost/earned-value`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+      .then(j<T>),
+  costBq: <T,>(body: {
+    prices: { code: string; description: string; unit: string; unit_price: number; source: string; effective_date: string }[];
+    lines: { code: string; description: string; unit: string; quantity: number; price_code: string }[];
+    overhead_percent?: number; tax_percent?: number;
+  }) => fetch(`${API}/api/cost/bq`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+    .then(j<T>),
   bqDemo: () => fetch(`${API}/api/cost/demo/bq`).then(j<Bq>),
+  // As-built dari titik survei MILIK PENGGUNA, bukan deviasi contoh.
+  twinAsBuilt: <T,>(body: {
+    points: { element_id: string; design: [number, number, number];
+              as_built: [number, number, number]; point_label?: string }[];
+    tolerance?: number; warning_factor?: number;
+  }) => fetch(`${API}/api/twin/as-built`, { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) })
+    .then(j<T>),
   twinDemo: () => fetch(`${API}/api/twin/demo/as-built`).then(j<TwinAsBuilt>),
 
   // ---- ekspor DXF (#5 CAD 2D) ----

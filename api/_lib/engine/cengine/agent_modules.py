@@ -416,6 +416,201 @@ SURVEY = register(ModuleAgent(
 ))
 
 
+# --------------------------------------------------------------------------- #
+# #23/#24 Biaya — BOQ dan earned value
+# --------------------------------------------------------------------------- #
+def _analyse_cost(payload: Dict[str, Any]) -> Tuple[List[Finding], List[Advice]]:
+    """Biaya: total BOQ, atau indeks kinerja earned value.
+
+    Semua angka rupiah datang dari mesin. Agen tidak mengalikan apa pun sendiri;
+    ia hanya membandingkan dan menyebut dasar perbandingannya.
+    """
+    engine = payload.get("engine") or {}
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+
+    if "total" in engine:  # keluaran cost/bq
+        total = float(engine.get("total") or 0.0)
+        findings.append(Finding(
+            key="total", label="Total BOQ setelah pajak", value=round(total, 2),
+            unit="Rp", source="cengine.cost.build_bq",
+            detail=f"{engine.get('line_count')} baris; subtotal {engine.get('subtotal')}.",
+        ))
+        if isinstance(engine.get("by_unit"), dict) and engine["by_unit"]:
+            top_unit, top_val = max(engine["by_unit"].items(), key=lambda kv: float(kv[1]))
+            findings.append(Finding(
+                # Label sengaja TIDAK memuat kode satuan (mis. "m3"): angka "3"
+                # di dalam kode satuan akan dianggap angka hitung oleh
+                # assert_traceable. Kode satuan masuk ke `detail`, bukan teks laporan.
+                key="unit_dominan", label="Satuan biaya terbesar",
+                value=round(float(top_val), 2), unit="Rp", source="cengine.cost.build_bq",
+                detail=f"Kelompok satuan {top_unit} menyerap biaya terbesar.",
+            ))
+            advice.append(Advice(
+                action=f"Verifikasi lebih dulu harga satuan pada kelompok {top_unit}.",
+                rationale=("Kelompok satuan ini menyerap biaya terbesar, sehingga galat harga "
+                           "satuannya paling menggeser total."),
+                priority=2,
+            ))
+        advice.append(Advice(
+            action="Lampirkan sumber dan tanggal setiap harga satuan pada dokumen BOQ.",
+            rationale=(f"Harga tanpa sumber tidak dapat diaudit. Mesin menerima "
+                       f"{engine.get('line_count')} baris; tanpa tanggal, harga bisa kedaluwarsa."),
+            priority=2,
+        ))
+
+    if "cpi" in engine:  # keluaran cost/earned_value
+        cpi = float(engine.get("cpi") or 0.0)
+        spi = float(engine.get("spi") or 0.0)
+        findings.append(Finding(
+            key="cpi", label="Indeks kinerja biaya (CPI)", value=round(cpi, 3),
+            source="cengine.cost.earned_value",
+            level="warn" if cpi < 1.0 else "info",
+            detail="CPI < 1 berarti biaya terpakai melampaui nilai pekerjaan tercapai.",
+        ))
+        findings.append(Finding(
+            key="spi", label="Indeks kinerja jadwal (SPI)", value=round(spi, 3),
+            source="cengine.cost.earned_value",
+            level="warn" if spi < 1.0 else "info",
+            detail="SPI < 1 berarti progres tertinggal dari rencana.",
+        ))
+        if cpi < 1.0:
+            advice.append(Advice(
+                action="Telusuri penyebab pembengkakan biaya sebelum menyetujui pekerjaan tambah.",
+                rationale=f"CPI {cpi:.3f} < 1,00: biaya terpakai melampaui nilai pekerjaan tercapai.",
+                priority=1,
+            ))
+        if spi < 1.0:
+            advice.append(Advice(
+                action="Tinjau urutan pekerjaan dan sumber daya pada jalur kritis.",
+                rationale=f"SPI {spi:.3f} < 1,00: progres tertinggal dari rencana.",
+                priority=2,
+            ))
+
+    if not findings:
+        findings.append(Finding(key="kosong", label="Tidak ada besaran terbaca",
+                                value="keluaran mesin tidak dikenal", level="warn"))
+    return findings, advice
+
+
+COST = register(ModuleAgent(
+    key="cost",
+    title="Manajemen Biaya Proyek",
+    role="penilai BOQ dan kinerja earned value dari keluaran mesin",
+    standards=["ANSI/EIA-748 (earned value management)", "Kaidah pengukuran kuantitas"],
+    analyse=_analyse_cost,
+))
+
+
+# --------------------------------------------------------------------------- #
+# #19 Penjadwalan — CPM
+# --------------------------------------------------------------------------- #
+def _analyse_schedule(payload: Dict[str, Any]) -> Tuple[List[Finding], List[Advice]]:
+    """Jadwal: durasi proyek, jalur kritis, dan aktivitas tanpa cadangan waktu."""
+    engine = payload.get("engine") or {}
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+
+    acts = engine.get("activities") or []
+    duration = engine.get("project_duration")
+    if isinstance(duration, (int, float)):
+        findings.append(Finding(
+            key="project_duration", label="Durasi proyek (jalur kritis)", value=duration,
+            unit="hari", source="cengine.schedule.compute_cpm",
+            detail=f"{len(acts)} aktivitas dihitung.",
+        ))
+    path = engine.get("critical_path") or []
+    if path:
+        findings.append(Finding(
+            key="critical_path", label="Jalur kritis", value=" → ".join(str(x) for x in path),
+            source="cengine.schedule.compute_cpm",
+            detail="Setiap keterlambatan pada jalur ini langsung menunda proyek.",
+        ))
+        advice.append(Advice(
+            action="Kunci sumber daya dan urutan pekerjaan pada jalur kritis; beri perhatian harian.",
+            rationale=(f"Jalur kritis berisi {len(path)} aktivitas; float nol berarti tidak ada "
+                       "cadangan waktu untuk menyerap keterlambatan."),
+            priority=1,
+        ))
+    lagging = [a for a in acts if float(a.get("total_float") or 0) <= 0]
+    if lagging:
+        findings.append(Finding(
+            key="zero_float", label="Aktivitas tanpa cadangan waktu", value=len(lagging),
+            unit="aktivitas", source="cengine.schedule.compute_cpm",
+            level="warn" if len(lagging) > 1 else "info",
+        ))
+    if not findings:
+        findings.append(Finding(key="kosong", label="Tidak ada besaran terbaca",
+                                value="keluaran mesin tidak dikenal", level="warn"))
+    return findings, advice
+
+
+SCHEDULE = register(ModuleAgent(
+    key="schedule",
+    title="Penjadwalan & Metode Jalur Kritis",
+    role="penilai durasi, jalur kritis, dan cadangan waktu dari keluaran mesin",
+    standards=["Metode jalur kritis (CPM)", "Analisis float total dan bebas"],
+    analyse=_analyse_schedule,
+))
+
+
+# --------------------------------------------------------------------------- #
+# #20 Digital Twin — deviasi as-built
+# --------------------------------------------------------------------------- #
+def _analyse_twin(payload: Dict[str, Any]) -> Tuple[List[Finding], List[Advice]]:
+    """Twin: sebaran deviasi as-built terhadap desain, dalam milimeter.
+
+    Mesin sudah menyematkan tingkat keparahan tiap titik; agen hanya menghitung
+    berapa banyak yang masuk tiap tingkat dan menyebut nilai terburuk.
+    """
+    engine = payload.get("engine") or {}
+    findings: List[Finding] = []
+    advice: List[Advice] = []
+
+    if isinstance(engine.get("count"), int):
+        findings.append(Finding(
+            key="count", label="Titik dibandingkan", value=engine["count"],
+            unit="titik", source="cengine.twin.as_built_compare",
+        ))
+    sev = engine.get("by_severity") or {}
+    if sev:
+        for name, n in sev.items():
+            findings.append(Finding(
+                key=f"sev_{name}", label=f"Titik {name}", value=n, unit="titik",
+                source="cengine.twin.as_built_compare",
+                level="crit" if name == "menyimpang" and n else ("warn" if name == "perhatian" and n else "info"),
+            ))
+        if sev.get("menyimpang"):
+            advice.append(Advice(
+                action="Ukur ulang titik yang menyimpang dan telusuri penyebabnya sebelum pengecoran berikut.",
+                rationale=(f"{sev['menyimpang']} titik keluar dari toleransi as-built yang Anda tetapkan. "
+                           "Deviasi yang dibiarkan menumpuk ke elemen berikutnya."),
+                priority=1,
+            ))
+    worst = engine.get("worst") or {}
+    if worst:
+        dev = (worst.get("deviation_mm") or {})
+        findings.append(Finding(
+            key="worst_total", label=f"Deviasi terburuk ({worst.get('element_id')})",
+            value=round(float(dev.get("total") or 0.0), 2), unit="mm",
+            source="cengine.twin.as_built_compare", level="warn",
+            detail=f"dx {dev.get('dx')}, dy {dev.get('dy')}, dz {dev.get('dz')} mm.",
+        ))
+    if not findings:
+        findings.append(Finding(key="kosong", label="Tidak ada besaran terbaca",
+                                value="keluaran mesin tidak dikenal", level="warn"))
+    return findings, advice
+
+
+TWIN = register(ModuleAgent(
+    key="twin",
+    title="Digital Twin & As-Built",
+    role="penilai deviasi pelaksanaan terhadap model desain",
+    standards=["Toleransi as-built yang ditetapkan pengguna (mm)"],
+    analyse=_analyse_twin,
+))
+
+
 def register_all() -> None:
     """Pastikan semua agen modul terdaftar (dipanggil sekali saat impor)."""
     return None

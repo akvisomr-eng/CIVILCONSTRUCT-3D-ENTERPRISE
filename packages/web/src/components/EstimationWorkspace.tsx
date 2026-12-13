@@ -1,118 +1,142 @@
 /**
- * Quantity Surveying & BOQ (#23) dan Estimasi Biaya (#24).
+ * Estimasi Biaya Konstruksi (#24) — analisis varians biaya (earned value).
  *
- * Aturan produk ditegakkan di server dan diperlihatkan di sini: setiap harga
- * WAJIB punya sumber dan tanggal berlaku, dan harga contoh ditandai
- * "CONTOH SINTETIS — bukan harga pasar". Layar tidak menghitung biaya sendiri;
- * seluruh angka adalah hasil POST/GET ke mesin biaya.
+ * Dulu layar ini identik dengan #23 (memuat harga + BOQ contoh yang sama), jadi
+ * dua kartu katalog membuka layar yang sama. Sekarang pembagiannya jelas:
+ *   #23 Quantity Surveying -> menyusun BOQ (volume x harga).
+ *   #24 Estimasi Biaya     -> mengukur kinerja biaya atas BOQ itu: PV, EV, AC,
+ *                             CPI, SPI, dan prakiraan biaya akhir.
+ *
+ * Satuan adalah sumber kesalahan yang paling mudah terjadi di sini: mesin
+ * meminta progres dalam PERSEN 0..100 dan biaya dalam RUPIAH. Layar menuliskan
+ * satuannya pada label, dan memperingatkan bila progres diisi 0..1.
  */
-import DemoDatasetWorkspace, { type LogFn } from "./DemoDatasetWorkspace";
-import { api, type Bq, type PriceBook } from "../lib/api";
+import { useState } from "react";
+import { api } from "../lib/api";
 
-interface Props { log: LogFn }
-
-interface Bundle { book: PriceBook; bq: Bq }
-
-const loadAll = async (): Promise<Bundle> => {
-  const [book, bq] = await Promise.all([api.priceBook(), api.bqDemo()]);
-  return { book, bq };
-};
-
-const fmt = (v: number, d = 2) =>
-  v.toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d });
-
-const money = (v: number) =>
-  "Rp " + v.toLocaleString("id-ID", { maximumFractionDigits: 0 });
-
-const isSynthetic = (source: string) => /sintetis/i.test(source);
-
-export default function EstimationWorkspace({ log }: Props) {
-  return (
-    <DemoDatasetWorkspace
-      title="Estimasi Biaya Konstruksi"
-      badge="harga milik Anda"
-      log={log}
-      loader={loadAll}
-      provenance={
-        <>
-          Aritmetika berjalan di atas harga <b>MILIK ANDA</b>. Setiap item menampilkan
-          sumber dan tanggal berlaku; harga contoh ditandai <b>CONTOH SINTETIS</b>.
-        </>
-      }
-      limitation={
-        <>Belum ada: AHSP dengan koefisien tenaga/bahan/alat, eskalasi, pajak, dan impor
-        harga dari Excel/CSV. Server MENOLAK harga tanpa sumber & tanggal, dan baris tanpa
-        harga menggagalkan perhitungan — bukan dianggap nol.</>
-      }
-      describe={(d: Bundle) =>
-        `Estimasi: ${d.book.items ? Object.keys(d.book.items).length : 0} item harga, ` +
-        `total BOQ ${money(d.bq.total ?? 0)}.`
-      }
-    >
-      {(d: Bundle) => <EstimationBody data={d} />}
-    </DemoDatasetWorkspace>
-  );
+interface Props {
+  log: (level: "info" | "ok" | "warn" | "err" | "solver", msg: string) => void;
 }
 
-function EstimationBody({ data }: { data: Bundle }) {
-  const { book, bq } = data;
-  const items = Object.values(book.items ?? {});
-  const synthetic = items.filter((it) => isSynthetic(String(it.source ?? ""))).length;
+interface EvResult {
+  bac: number; pv: number; ev: number; ac: number;
+  cv: number; sv: number; cpi: number | null; spi: number | null;
+  cost_status: string; schedule_status: string;
+  eac?: number | null; etc?: number | null; vac?: number | null;
+  notes?: string[];
+}
+
+const money = (v: number | null | undefined) =>
+  v === null || v === undefined ? "—" : "Rp " + v.toLocaleString("id-ID", { maximumFractionDigits: 0 });
+const ratio = (v: number | null | undefined) =>
+  v === null || v === undefined ? "—" : v.toLocaleString("id-ID", { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+
+export default function EstimationWorkspace({ log }: Props) {
+  const [bac, setBac] = useState(5_000_000_000);
+  const [planned, setPlanned] = useState(40);
+  const [actual, setActual] = useState(35);
+  const [ac, setAc] = useState(1_900_000_000);
+  const [res, setRes] = useState<EvResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  // Peringatan satuan: progres 0..1 adalah kekeliruan yang paling sering.
+  const looksFraction = planned <= 1 && actual <= 1;
+
+  const run = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await api.costEarnedValue<EvResult>({
+        bac, planned_progress: planned, actual_progress: actual, actual_cost: ac,
+      });
+      setRes(r);
+      log("ok", `Varians: CPI ${ratio(r.cpi)}, SPI ${ratio(r.spi)}.`);
+    } catch (e) {
+      setErr((e as Error).message);
+      log("err", `Analisis varians gagal: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <>
-      <div className="kv-grid" style={{ marginBottom: 12 }}>
-        <div className="kv"><div className="k">Item harga</div><div className="v mono">{items.length}</div></div>
-        <div className="kv"><div className="k">Bertanda sintetis</div>
-          <div className="v mono" style={{ color: synthetic > 0 ? "var(--warn)" : "var(--ok)" }}>{synthetic}</div></div>
-        <div className="kv"><div className="k">Total BOQ</div><div className="v mono">{money(bq.total ?? 0)}</div></div>
+    <div className="scroll-y" style={{ position: "absolute", inset: 0, padding: 14, background: "var(--bg-0)" }}>
+      <div className="row wrap" style={{ marginBottom: 10 }}>
+        <h3 style={{ margin: 0, fontSize: 14 }}>Estimasi Biaya Konstruksi</h3>
+        <span className="badge info">earned value</span>
       </div>
 
-      <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
-        Basis harga — sumber &amp; tanggal wajib
+      <div className="note small" style={{ marginBottom: 12 }}>
+        Angka ini <b>mengukur</b> kinerja biaya proyek yang sudah disusun BOQ-nya di
+        #23. Progres diisi dalam <b>persen 0–100</b> dan biaya dalam <b>rupiah</b> —
+        bukan fraksi 0–1.
       </div>
-      <table className="table" style={{ marginBottom: 12 }}>
-        <thead><tr><th>Kode</th><th>Uraian</th><th>Satuan</th><th>Harga satuan</th><th>Sumber</th><th>Berlaku</th></tr></thead>
-        <tbody>
-          {items.map((it) => (
-            <tr key={it.code}>
-              <td className="mono small">{it.code}</td>
-              <td>{it.description}</td>
-              <td className="mono small">{it.unit}</td>
-              <td className="mono">{money(Number(it.unit_price ?? 0))}</td>
-              <td className="small">
-                {isSynthetic(String(it.source ?? ""))
-                  ? <span style={{ color: "var(--warn)" }}>{it.source}</span>
-                  : it.source}
-              </td>
-              <td className="small muted mono">{it.effective_date ?? "—"}</td>
-            </tr>
-          ))}
-          {items.length === 0 && <tr><td colSpan={6} className="muted">tidak ada item harga terbaca</td></tr>}
-        </tbody>
-      </table>
 
-      <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
-        Rincian biaya per baris
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 10, marginBottom: 12 }}>
+        <label className="field" style={{ margin: 0 }}>
+          <span>BAC — anggaran total (Rp)</span>
+          <input type="number" value={bac} aria-label="BAC"
+            onChange={(e) => setBac(Number(e.target.value))} />
+        </label>
+        <label className="field" style={{ margin: 0 }}>
+          <span>Progres rencana (%)</span>
+          <input type="number" value={planned} aria-label="progres rencana"
+            onChange={(e) => setPlanned(Number(e.target.value))} />
+        </label>
+        <label className="field" style={{ margin: 0 }}>
+          <span>Progres aktual (%)</span>
+          <input type="number" value={actual} aria-label="progres aktual"
+            onChange={(e) => setActual(Number(e.target.value))} />
+        </label>
+        <label className="field" style={{ margin: 0 }}>
+          <span>AC — biaya aktual terpakai (Rp)</span>
+          <input type="number" value={ac} aria-label="biaya aktual"
+            onChange={(e) => setAc(Number(e.target.value))} />
+        </label>
       </div>
-      <table className="table">
-        <thead><tr><th>Kode</th><th>Uraian</th><th>Kuantitas</th><th>Harga</th><th>Jumlah</th></tr></thead>
-        <tbody>
-          {bq.rows.map((r, i) => (
-            <tr key={`${r.code ?? i}`}>
-              <td className="mono small">{r.code ?? "—"}</td>
-              <td className="small">{r.description ?? "—"}</td>
-              <td className="mono">{fmt(Number(r.quantity ?? 0), 2)} {r.unit ?? ""}</td>
-              <td className="mono">{money(Number(r.unit_price ?? 0))}</td>
-              <td className="mono">{money(Number(r.amount ?? 0))}</td>
-            </tr>
-          ))}
-          <tr>
-            <td colSpan={4}><b>Total</b></td>
-            <td className="mono"><b>{money(bq.total ?? 0)}</b></td>
-          </tr>
-        </tbody>
-      </table>
-    </>
+
+      {looksFraction && (
+        <div className="note small" style={{ borderColor: "var(--warn)", marginBottom: 12 }}>
+          Progres yang Anda isi ≤ 1. Bila maksudnya 40%, tulis <b>40</b> — bukan 0,40.
+          Mesin membaca persen penuh; 0,40 akan terbaca sebagai 0,4%.
+        </div>
+      )}
+
+      <button className="btn primary" onClick={run} disabled={busy} style={{ marginBottom: 12 }}>
+        {busy ? "Menghitung…" : "Analisis varians"}
+      </button>
+
+      {err && <div className="note small" style={{ borderColor: "var(--bad)", color: "var(--bad)", marginBottom: 12 }}>{err}</div>}
+
+      {res && (
+        <>
+          <div className="kv-grid" style={{ marginBottom: 12 }}>
+            <div className="kv"><div className="k">PV — nilai rencana</div><div className="v mono">{money(res.pv)}</div></div>
+            <div className="kv"><div className="k">EV — nilai hasil</div><div className="v mono">{money(res.ev)}</div></div>
+            <div className="kv"><div className="k">AC — biaya aktual</div><div className="v mono">{money(res.ac)}</div></div>
+            <div className="kv"><div className="k">CV — varians biaya</div><div className="v mono" style={{ color: res.cv < 0 ? "var(--bad)" : "var(--ok)" }}>{money(res.cv)}</div></div>
+            <div className="kv"><div className="k">SV — varians jadwal</div><div className="v mono" style={{ color: res.sv < 0 ? "var(--bad)" : "var(--ok)" }}>{money(res.sv)}</div></div>
+            <div className="kv"><div className="k">CPI</div><div className="v mono">{ratio(res.cpi)}</div></div>
+            <div className="kv"><div className="k">SPI</div><div className="v mono">{ratio(res.spi)}</div></div>
+            {res.eac !== undefined && <div className="kv"><div className="k">EAC — prakiraan akhir</div><div className="v mono">{money(res.eac)}</div></div>}
+            {res.vac !== undefined && <div className="kv"><div className="k">VAC — selisih akhir</div><div className="v mono">{money(res.vac)}</div></div>}
+          </div>
+
+          <div className="note small" style={{ marginBottom: 10 }}>
+            <b>Status biaya:</b> {res.cost_status}. <b>Status jadwal:</b> {res.schedule_status}.
+          </div>
+
+          {res.notes && res.notes.length > 0 && (
+            <ul className="small muted" style={{ margin: "0 0 8px 18px" }}>
+              {res.notes.map((n, i) => <li key={i}>{n}</li>)}
+            </ul>
+          )}
+          <p className="small muted">
+            Progres fisik adalah hasil pengukuran Anda, bukan taksiran modul. Prakiraan
+            biaya akhir memakai asumsi yang dinyatakan di atas, bukan janji.
+          </p>
+        </>
+      )}
+    </div>
   );
 }

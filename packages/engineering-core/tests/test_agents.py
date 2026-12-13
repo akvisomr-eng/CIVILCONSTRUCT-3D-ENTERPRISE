@@ -16,7 +16,8 @@ from http.client import HTTPConnection
 import pytest
 
 from api_server_harness import running_api
-from cengine import agents, concrete
+from cengine import agent_modules, agents, concrete  # agent_modules: daftarkan 9 agen
+from cengine.agents import FORBIDDEN_CLAIMS, get_agent
 
 
 @pytest.fixture()
@@ -224,3 +225,57 @@ def test_agen_survei_menyebut_keterbatasan_proyeksi(port):
     assert st == 200
     blob = json.dumps(rep).lower()
     assert "proyeksi" in blob
+
+
+# ---------------------------------------------------------------------------
+# Agen biaya, jadwal, dan twin — ditambahkan bersama penyambungan UI
+# ---------------------------------------------------------------------------
+COST_BQ = {"total": 18731250.0, "subtotal": 15625000.0,
+           "by_unit": {"m3": 15625000.0, "kg": 5000000.0}, "line_count": 2}
+COST_EV = {"cpi": 0.921, "spi": 0.875, "pv": 2.0e9, "ev": 1.75e9, "ac": 1.9e9}
+SCHEDULE = {"project_duration": 19, "critical_path": ["A", "B", "C"],
+            "activities": [{"id": "A", "total_float": 0}, {"id": "B", "total_float": 0},
+                           {"id": "C", "total_float": 0}]}
+TWIN = {"count": 3, "by_severity": {"sesuai": 2, "perhatian": 0, "menyimpang": 1},
+        "worst": {"element_id": "B2", "deviation_mm": {"dx": 1.0, "dy": 2.0,
+                                                          "dz": 3.0, "total": 14.5}}}
+
+
+def test_agent_cost_bq_traceable():
+    """Kode satuan seperti 'm3' tidak boleh bocor sebagai angka ke laporan."""
+    rep = get_agent("cost").run({"engine": COST_BQ})
+    assert any(f.key == "total" for f in rep.findings)
+    assert "18731250" in rep.summary_technical.replace(".", "")
+
+
+def test_agent_cost_earned_value_marks_both_flags():
+    rep = get_agent("cost").run({"engine": COST_EV})
+    levels = {f.key: f.level for f in rep.findings}
+    assert levels["cpi"] == "warn" and levels["spi"] == "warn"
+    actions = " ".join(a.action for a in rep.advice)
+    assert "biaya" in actions.lower()
+
+
+def test_agent_schedule_reports_critical_path():
+    rep = get_agent("schedule").run({"engine": SCHEDULE})
+    cp = next(f for f in rep.findings if f.key == "critical_path")
+    assert cp.value == "A → B → C"
+    dur = next(f for f in rep.findings if f.key == "project_duration")
+    assert dur.value == 19
+
+
+def test_agent_twin_counts_severity_and_worst():
+    rep = get_agent("twin").run({"engine": TWIN})
+    sev = {f.key: f.value for f in rep.findings if f.key.startswith("sev_")}
+    assert sev == {"sev_sesuai": 2, "sev_perhatian": 0, "sev_menyimpang": 1}
+    worst = next(f for f in rep.findings if f.key == "worst_total")
+    assert worst.value == 14.5
+
+
+def test_new_agents_never_claim_safety():
+    """Hukum produk: tidak ada agen baru yang boleh menyatakan aman/layak."""
+    for key, eng in (("cost", COST_BQ), ("schedule", SCHEDULE), ("twin", TWIN)):
+        rep = get_agent(key).run({"engine": eng})
+        blob = (rep.summary_client + " " + rep.summary_technical).lower()
+        for claim in FORBIDDEN_CLAIMS:
+            assert claim not in blob, f"{key} memuat klaim '{claim}'"

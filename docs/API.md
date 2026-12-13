@@ -1191,10 +1191,18 @@ Body: `{"engine": <keluaran mesin apa adanya>, "inputs": {...}}`.
   penanggung jawab".
 - `400` bila `engine` tidak dikirim — agen bukan kalkulator.
 
-Tersedia sekarang (6): `concrete` (#10), `steel`, `geotech` (#11),
-`foundation` (#12), `hydraulics` (#17), `survey` (#02). Menambah modul = satu
-fungsi `_analyse_*` lalu `register(...)` di `cengine/agent_modules.py`;
-gerbangnya otomatis ikut.
+Tersedia sekarang (9): `concrete` (#10), `steel`, `geotech` (#11),
+`foundation` (#12), `hydraulics` (#17), `survey` (#02), `cost` (#23/#24),
+`schedule` (#19), `twin` (#20). Menambah modul = satu fungsi `_analyse_*` lalu
+`register(...)` di `cengine/agent_modules.py`; gerbangnya otomatis ikut.
+
+**Angka di label ikut diperiksa.** `assert_traceable` membaca *semua* deret
+angka di narasi, termasuk yang menempel pada label. Karena itu label tidak
+boleh memuat kode satuan berangka — "Satuan biaya terbesar (m3)" ditolak
+karena angka `3` tidak pernah dihitung mesin. Kode satuan ditaruh di `detail`
+temuan, bukan di label. Kesalahan ini ditemukan oleh gerbangnya sendiri saat
+agen `cost` diuji, dan dikunci oleh
+`test_agent_cost_bq_traceable`.
 
 **Dua mesin bisa memakai kunci yang sama dengan arti berbeda.** Geoteknik:
 daya dukung dan stabilitas lereng sama-sama mengembalikan `factor_of_safety`,

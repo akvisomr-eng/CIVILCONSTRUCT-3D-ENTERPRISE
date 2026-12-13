@@ -248,6 +248,8 @@ def fmt_id(v: Any) -> str:
 def _technical_text(r: AgentReport) -> str:
     if not r.findings:
         return f"{r.title}: tidak ada temuan yang dapat dilaporkan dari masukan ini."
+    # "Diperiksa N besaran" — angka N ikut dijamin oleh AgentReport.numbers()
+    # (len(findings) ada di himpunan). Jangan menambah kata berangka lain di sini.
     parts = [f"{r.title} — {r.role}. Diperiksa {len(r.findings)} besaran:"]
     for f in r.findings:
         clause = f" [{f.clause}]" if f.clause else ""

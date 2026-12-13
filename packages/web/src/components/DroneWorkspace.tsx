@@ -1,100 +1,114 @@
 /**
- * Integrasi Drone & Point Cloud (#21).
+ * Integrasi Drone & Point Cloud (#22).
  *
- * Indikator kualitas point cloud yang dihitung server: kerapatan, cakupan,
- * klasifikasi tanah, dan putusan kelayakan. Tidak ada kendali drone maupun
- * penerbangan — layar menyatakan itu.
+ * Dulu layar ini memuat kualitas point cloud contoh. Sekarang rencana terbang
+ * dihitung dari luas area dan spesifikasi kamera yang Anda masukkan.
+ *
+ * Catatan yang ikut tercetak, bukan disembunyikan: model kamera pinhole tanpa
+ * koreksi distorsi lensa, dan belum termasuk waktu transit, baterai, serta angin.
+ * Rencana terbang yang mengabaikan tiga hal itu gagal di lapangan.
  */
-import DemoDatasetWorkspace, { type LogFn } from "./DemoDatasetWorkspace";
+import { useState } from "react";
 import { api } from "../lib/api";
 
-interface Props { log: LogFn }
+interface Props {
+  log: (level: "info" | "ok" | "warn" | "err" | "solver", msg: string) => void;
+}
 
-interface Quality {
-  point_count: number;
-  bbox: { min: number[]; max: number[] };
-  footprint_area_m2: number;
-  density_per_m2: number;
-  min_density: number;
-  adequate_density: boolean;
-  verdict: string;
-  classification_counts: Record<string, number>;
-  ground_class: number;
-  ground_points: number;
-  unclassified_points: number;
+interface Plan {
+  footprint_width_m: number;
+  line_spacing_m: number;
+  line_count: number;
+  flight_length_m: number;
+  photo_spacing_m: number;
+  photos_per_line: number;
+  total_photos: number;
+  area_m2: number;
+  area_hectare: number;
   notes: string[];
 }
 
-const fmt = (v: number, d = 2) =>
-  Number.isFinite(v) ? v.toLocaleString("id-ID", { minimumFractionDigits: d, maximumFractionDigits: d }) : "—";
-
 export default function DroneWorkspace({ log }: Props) {
+  const [w, setW] = useState(200);
+  const [l, setL] = useState(300);
+  const [alt, setAlt] = useState(80);
+  const [hfov, setHfov] = useState(84);
+  const [overlap, setOverlap] = useState(70);
+  const [sidelap, setSidelap] = useState(60);
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const run = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const r = await api.flightPlan<Plan>({
+        area_width_m: w, area_length_m: l, altitude_m: alt,
+        camera_hfov_deg: hfov, overlap_percent: overlap, sidelap_percent: sidelap,
+      });
+      setPlan(r);
+      log("ok", `Rencana terbang: ${r.line_count} jalur, ${r.total_photos} foto, ${r.area_hectare} ha.`);
+    } catch (e) {
+      setErr((e as Error).message);
+      log("err", `Rencana terbang gagal: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
-    <DemoDatasetWorkspace
-      title="Integrasi Drone & Point Cloud"
-      badge="point cloud contoh sintetis"
-      log={log}
-      loader={api.pointcloudDemo<Quality>}
-      provenance={
+    <div className="scroll-y" style={{ position: "absolute", inset: 0, padding: 14, background: "var(--bg-0)" }}>
+      <div className="row wrap" style={{ marginBottom: 10 }}>
+        <h3 style={{ margin: 0, fontSize: 14 }}>Integrasi Drone &amp; Point Cloud</h3>
+        <span className="badge info">rencana terbang</span>
+      </div>
+
+      <div className="note small" style={{ marginBottom: 12 }}>
+        Luas area dan spesifikasi kamera di bawah <b>milik Anda</b>. Modul menghitung
+        jarak jalur, jumlah foto, dan panjang terbang — bukan menerbangkan drone.
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 10, marginBottom: 12 }}>
+        <label className="field" style={{ margin: 0 }}><span>Lebar area (m)</span>
+          <input type="number" value={w} aria-label="lebar area" onChange={(e) => setW(Number(e.target.value))} /></label>
+        <label className="field" style={{ margin: 0 }}><span>Panjang area (m)</span>
+          <input type="number" value={l} aria-label="panjang area" onChange={(e) => setL(Number(e.target.value))} /></label>
+        <label className="field" style={{ margin: 0 }}><span>Tinggi terbang (m)</span>
+          <input type="number" value={alt} aria-label="tinggi terbang" onChange={(e) => setAlt(Number(e.target.value))} /></label>
+        <label className="field" style={{ margin: 0 }}><span>Sudut pandang kamera (°)</span>
+          <input type="number" value={hfov} aria-label="hfov kamera" onChange={(e) => setHfov(Number(e.target.value))} /></label>
+        <label className="field" style={{ margin: 0 }}><span>Overlap depan (%)</span>
+          <input type="number" value={overlap} aria-label="overlap" onChange={(e) => setOverlap(Number(e.target.value))} /></label>
+        <label className="field" style={{ margin: 0 }}><span>Overlap samping (%)</span>
+          <input type="number" value={sidelap} aria-label="sidelap" onChange={(e) => setSidelap(Number(e.target.value))} /></label>
+      </div>
+
+      <button className="btn primary" onClick={run} disabled={busy} style={{ marginBottom: 12 }}>
+        {busy ? "Menghitung…" : "Hitung rencana terbang"}
+      </button>
+
+      {err && <div className="note small" style={{ borderColor: "var(--bad)", color: "var(--bad)", marginBottom: 12 }}>{err}</div>}
+
+      {plan && (
         <>
-          Indikator di bawah dihitung dari <b>point cloud contoh sintetis</b> yang dibangkitkan
-          deterministik — bukan hasil terbang. Kirim point cloud Anda lewat API untuk angka nyata.
-        </>
-      }
-      limitation={
-        <>Tidak ada kendali drone, perencanaan misi otomatis, maupun penerbangan. Modul
-        memproses titik yang Anda berikan: kualitas, DTM (IDW), dan rencana terbang dihitung,
-        bukan dieksekusi.</>
-      }
-      describe={(d: Quality) =>
-        `Point cloud: ${d.point_count} titik, kerapatan ${fmt(d.density_per_m2, 1)}/m² — ${d.verdict}.`
-      }
-    >
-      {(d: Quality) => (
-        <>
-          <div className="kv-grid" style={{ marginBottom: 14 }}>
-            <div className="kv"><div className="k">Jumlah titik</div><div className="v">{d.point_count}</div></div>
-            <div className="kv"><div className="k">Luas cakupan</div><div className="v mono">{fmt(d.footprint_area_m2, 1)} m²</div></div>
-            <div className="kv"><div className="k">Kerapatan</div><div className="v mono">{fmt(d.density_per_m2, 2)} /m²</div></div>
-            <div className="kv"><div className="k">Minimum</div><div className="v mono">{fmt(d.min_density, 2)} /m²</div></div>
-            <div className="kv"><div className="k">Kerapatan cukup?</div>
-              <div className="v" style={{ color: d.adequate_density ? "var(--ok)" : "var(--bad)" }}>
-                {d.adequate_density ? "ya" : "tidak"}
-              </div></div>
-            <div className="kv"><div className="k">Titik tanah</div><div className="v">{d.ground_points}</div></div>
-            <div className="kv"><div className="k">Belum terklasifikasi</div><div className="v">{d.unclassified_points}</div></div>
+          <div className="kv-grid" style={{ marginBottom: 12 }}>
+            <div className="kv"><div className="k">Luas area</div><div className="v mono">{plan.area_hectare} ha</div></div>
+            <div className="kv"><div className="k">Lebar bidik per foto</div><div className="v mono">{plan.footprint_width_m} m</div></div>
+            <div className="kv"><div className="k">Jarak antar jalur</div><div className="v mono">{plan.line_spacing_m} m</div></div>
+            <div className="kv"><div className="k">Jumlah jalur</div><div className="v mono">{plan.line_count}</div></div>
+            <div className="kv"><div className="k">Jarak antar foto</div><div className="v mono">{plan.photo_spacing_m} m</div></div>
+            <div className="kv"><div className="k">Foto per jalur</div><div className="v mono">{plan.photos_per_line}</div></div>
+            <div className="kv"><div className="k">Total foto</div><div className="v mono"><b>{plan.total_photos}</b></div></div>
+            <div className="kv"><div className="k">Panjang terbang</div><div className="v mono">{plan.flight_length_m} m</div></div>
           </div>
-
-          <div className="note small" style={{ marginBottom: 14, borderColor: d.adequate_density ? "var(--ok)" : "var(--warn)" }}>
-            <b>Putusan:</b> {d.verdict}
+          <div className="note small">
+            <b>Batas rencana ini:</b>
+            <ul style={{ margin: "6px 0 0 18px", padding: 0 }}>
+              {plan.notes.map((n, i) => <li key={i}>{n}</li>)}
+            </ul>
           </div>
-
-          <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
-            Sebaran klasifikasi
-          </div>
-          <table className="table" style={{ marginBottom: 14 }}>
-            <thead><tr><th>Kelas</th><th>Jumlah titik</th><th>Porsi</th></tr></thead>
-            <tbody>
-              {Object.entries(d.classification_counts).map(([k, v]) => (
-                <tr key={k}>
-                  <td className="mono">{k}{Number(k) === d.ground_class ? " (tanah)" : ""}</td>
-                  <td className="mono">{v}</td>
-                  <td className="mono">{fmt((v / (d.point_count || 1)) * 100, 1)}%</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          <div className="small mono muted">
-            BBox: X {d.bbox.min[0]}…{d.bbox.max[0]} · Y {d.bbox.min[1]}…{d.bbox.max[1]} ·
-            Z {d.bbox.min[2]}…{d.bbox.max[2]}
-          </div>
-
-          <ul className="small muted" style={{ margin: "10px 0 0 16px" }}>
-            {d.notes.map((n) => <li key={n}>{n}</li>)}
-          </ul>
         </>
       )}
-    </DemoDatasetWorkspace>
+    </div>
   );
 }

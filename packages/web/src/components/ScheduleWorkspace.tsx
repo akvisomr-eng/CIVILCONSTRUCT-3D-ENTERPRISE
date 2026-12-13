@@ -1,182 +1,178 @@
 /**
- * Simulasi Urutan Konstruksi 4D (#19).
+ * Penjadwalan & 4D (#19).
  *
- * Menampilkan hasil CPM/PDM dari server: lintasan kritis, float, kurva-S
- * progres & biaya, dan histogram sumber daya. Jadwal yang dipakai adalah
- * contoh sintetis — jadwal nyata dikirim lewat POST /api/schedule/compute.
+ * Dulu layar ini menampilkan jadwal contoh yang tidak berubah. Sekarang CPM
+ * dihitung dari aktivitas yang Anda masukkan: durasi, pendahulu (FS/SS/FF/SF),
+ * sumber daya, dan biaya.
+ *
+ * Jalur kritis adalah keluaran mesin, bukan tebakan layar. Bila ada siklus
+ * (A menunggu B dan B menunggu A), server menolak — dan itu memang harus.
  */
-import { useEffect, useState } from "react";
-import DemoDatasetWorkspace, { type LogFn } from "./DemoDatasetWorkspace";
-import {
-  api, type ResourceHistogram, type SCurve, type ScheduleResult,
-} from "../lib/api";
+import { useState } from "react";
+import { api } from "../lib/api";
 
-interface Props { log: LogFn }
-
-interface Bundle {
-  schedule: ScheduleResult;
-  curve: SCurve;
-  resources: ResourceHistogram;
+interface Props {
+  log: (level: "info" | "ok" | "warn" | "err" | "solver", msg: string) => void;
 }
 
-const loadAll = async (): Promise<Bundle> => {
-  const [schedule, curve, resources] = await Promise.all([
-    api.scheduleDemo(), api.scheduleSCurve(), api.scheduleResources(),
-  ]);
-  return { schedule, curve, resources };
+interface Act {
+  id: string; name: string; duration: number;
+  pred: string;   // "A:FS" gaya ringkas, boleh kosong
+  resources: string; // "pekerja=2;alat=1"
+  cost: number;
+}
+interface ActResult {
+  id: string; name: string; duration: number;
+  es: number; ef: number; ls: number; lf: number;
+  total_float: number; free_float: number; critical: boolean;
+}
+interface CpmResult {
+  activities: ActResult[];
+  project_duration?: number; critical_path?: string[];
+  notes?: string[];
+}
+
+const DEMO: Act[] = [
+  { id: "A", name: "Galian tanah", duration: 5, pred: "", resources: "pekerja=4", cost: 25000000 },
+  { id: "B", name: "Pondasi telapak", duration: 8, pred: "A:FS", resources: "pekerja=6", cost: 85000000 },
+  { id: "C", name: "Kolom lantai 1", duration: 6, pred: "B:FS", resources: "pekerja=5", cost: 62000000 },
+];
+
+const parsePred = (s: string): [string, string, number][] => {
+  const out: [string, string, number][] = [];
+  for (const part of s.split(/[,;]+/).map((x) => x.trim()).filter(Boolean)) {
+    const [id, type = "FS", lag = "0"] = part.split(":").map((x) => x.trim());
+    if (!id) throw new Error(`Pendahulu "${part}" tidak punya id`);
+    const t = type.toUpperCase();
+    if (!["FS", "SS", "FF", "SF"].includes(t)) {
+      throw new Error(`Jenis pendahulu "${type}" tidak dikenal (FS/SS/FF/SF)`);
+    }
+    const lagN = Number(lag);
+    if (!Number.isFinite(lagN)) throw new Error(`Lag "${lag}" bukan angka`);
+    out.push([id, t, lagN]);
+  }
+  return out;
 };
 
-const fmtMoney = (v: number) =>
-  v.toLocaleString("id-ID", { maximumFractionDigits: 0 });
+const parseRes = (s: string): Record<string, number> => {
+  const out: Record<string, number> = {};
+  for (const part of s.split(/[,;]+/).map((x) => x.trim()).filter(Boolean)) {
+    const [k, v] = part.split("=").map((x) => x.trim());
+    if (!k || v === undefined) throw new Error(`Sumber daya "${part}" harus berbentuk nama=jumlah`);
+    const n = Number(v);
+    if (!Number.isFinite(n)) throw new Error(`Jumlah sumber daya "${v}" bukan angka`);
+    out[k] = n;
+  }
+  return out;
+};
 
 export default function ScheduleWorkspace({ log }: Props) {
-  return (
-    <DemoDatasetWorkspace
-      title="Simulasi Urutan Konstruksi (4D)"
-      badge="jadwal contoh sintetis"
-      log={log}
-      loader={loadAll}
-      provenance={
-        <>
-          Durasi, hubungan antar-aktivitas, dan biaya di bawah adalah <b>contoh sintetis</b>.
-          Mesin CPM/PDM-nya nyata: ES/EF/LS/LF, float, lintasan kritis, dan kurva-S
-          dihitung server dari data ini.
-        </>
-      }
-      limitation={
-        <>Yang belum ada: animasi 4D tersambung ke model 3D, penjadwalan sumber daya
-        terbatas (levelling), dan kalender kerja/libur. Modul ini menghitung jadwal, bukan
-        mengatur ulang jadwal.</>
-      }
-      describe={(d: Bundle) =>
-        `Jadwal: ${d.schedule.activities.length} aktivitas, durasi ${d.schedule.project_duration} hari, ` +
-        `${d.schedule.critical_path.length} aktivitas kritis.`
-      }
-    >
-      {(d: Bundle) => <ScheduleBody data={d} />}
-    </DemoDatasetWorkspace>
-  );
-}
+  const [rows, setRows] = useState<Act[]>(DEMO);
+  const [res, setRes] = useState<CpmResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
 
-function ScheduleBody({ data }: { data: Bundle }) {
-  const { schedule, curve, resources } = data;
-  const [showCriticalOnly, setShowCriticalOnly] = useState(false);
-  const rows = showCriticalOnly
-    ? schedule.activities.filter((a) => a.critical)
-    : schedule.activities;
+  const setRow = (i: number, patch: Partial<Act>) =>
+    setRows((r) => r.map((x, j) => (j === i ? { ...x, ...patch } : x)));
 
-  const maxCost = Math.max(...curve.periods.map((p) => p.cumulative_cost), 1);
-  const totalCost = curve.periods.length
-    ? curve.periods[curve.periods.length - 1].cumulative_cost
-    : 0;
+  const run = async () => {
+    setBusy(true); setErr(null);
+    try {
+      const activities = rows.map((r) => ({
+        id: r.id, name: r.name, duration: r.duration,
+        predecessors: parsePred(r.pred),
+        resources: parseRes(r.resources),
+        cost: r.cost,
+      }));
+      const r = await api.scheduleCompute<CpmResult>({ activities, project_start: 0 });
+      setRes(r);
+      const krit = (r.critical_path ?? []).join(" → ");
+      log("ok", `CPM: ${activities.length} aktivitas${krit ? `, jalur kritis ${krit}` : ""}.`);
+    } catch (e) {
+      setErr((e as Error).message);
+      log("err", `Perhitungan CPM gagal: ${(e as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
-    <>
-      <div className="kv-grid" style={{ marginBottom: 14 }}>
-        <div className="kv"><div className="k">Aktivitas</div><div className="v">{schedule.activities.length}</div></div>
-        <div className="kv"><div className="k">Durasi proyek</div><div className="v">{schedule.project_duration} hari</div></div>
-        <div className="kv"><div className="k">Aktivitas kritis</div><div className="v" style={{ color: "var(--warn)" }}>{schedule.critical_path.length}</div></div>
-        <div className="kv"><div className="k">Biaya kumulatif</div><div className="v mono">Rp {fmtMoney(totalCost)}</div></div>
-        <div className="kv"><div className="k">Sumber daya</div><div className="v">{resources.resources.length} jenis</div></div>
+    <div className="scroll-y" style={{ position: "absolute", inset: 0, padding: 14, background: "var(--bg-0)" }}>
+      <div className="row wrap" style={{ marginBottom: 10 }}>
+        <h3 style={{ margin: 0, fontSize: 14 }}>Penjadwalan &amp; 4D</h3>
+        <span className="badge info">CPM dari aktivitas Anda</span>
       </div>
 
       <div className="note small" style={{ marginBottom: 12 }}>
-        <b>Lintasan kritis:</b>{" "}
-        <span className="mono">{schedule.critical_path.join(" → ")}</span>
+        Durasi dalam hari. Pendahulu ditulis <span className="mono">A:FS</span> — jenis
+        FS/SS/FF/SF, boleh dengan lag <span className="mono">A:FS:2</span>. Jalur kritis
+        dihitung mesin; bila ada siklus, server menolak dan itu disampaikan apa adanya.
       </div>
 
-      <div className="row wrap" style={{ gap: 8, marginBottom: 10 }}>
-        <button className={`btn sm${showCriticalOnly ? " primary" : ""}`}
-          onClick={() => setShowCriticalOnly((v) => !v)}>
-          {showCriticalOnly ? "Tampilkan semua" : "Hanya aktivitas kritis"}
-        </button>
-      </div>
-
-      <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
-        Aktivitas (CPM)
-      </div>
-      <table className="table" style={{ marginBottom: 14 }}>
+      <table className="table small" style={{ marginBottom: 12 }}>
         <thead>
-          <tr>
-            <th>ID</th><th>Aktivitas</th><th>Durasi</th>
-            <th>ES</th><th>EF</th><th>LS</th><th>LF</th>
-            <th>Float total</th><th>Kritis</th><th>Biaya</th>
-          </tr>
+          <tr><th>ID</th><th>Nama pekerjaan</th><th>Durasi (hari)</th><th>Pendahulu</th><th>Sumber daya</th><th>Biaya (Rp)</th></tr>
         </thead>
         <tbody>
-          {rows.map((a) => (
-            <tr key={a.id} style={a.critical ? { color: "var(--warn)" } : undefined}>
-              <td className="mono">{a.id}</td>
-              <td>{a.name}</td>
-              <td className="mono">{a.duration}</td>
-              <td className="mono">{a.es}</td>
-              <td className="mono">{a.ef}</td>
-              <td className="mono">{a.ls}</td>
-              <td className="mono">{a.lf}</td>
-              <td className="mono">{a.total_float}</td>
-              <td className="mono">{a.critical ? "ya" : "—"}</td>
-              <td className="mono">{fmtMoney(a.cost)}</td>
+          {rows.map((r, i) => (
+            <tr key={i}>
+              <td><input value={r.id} aria-label="id aktivitas" onChange={(e) => setRow(i, { id: e.target.value })} style={{ width: 54 }} /></td>
+              <td><input value={r.name} aria-label="nama pekerjaan" onChange={(e) => setRow(i, { name: e.target.value })} style={{ width: "100%" }} /></td>
+              <td><input type="number" value={r.duration} aria-label="durasi" onChange={(e) => setRow(i, { duration: Number(e.target.value) })} style={{ width: 80 }} /></td>
+              <td><input value={r.pred} aria-label="pendahulu" onChange={(e) => setRow(i, { pred: e.target.value })} style={{ width: 90, fontFamily: "var(--mono)" }} /></td>
+              <td><input value={r.resources} aria-label="sumber daya" onChange={(e) => setRow(i, { resources: e.target.value })} style={{ width: 120, fontFamily: "var(--mono)" }} /></td>
+              <td><input type="number" value={r.cost} aria-label="biaya" onChange={(e) => setRow(i, { cost: Number(e.target.value) })} style={{ width: 120 }} /></td>
             </tr>
           ))}
         </tbody>
       </table>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 14 }}>
-        <div>
-          <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
-            Kurva-S — progres & biaya kumulatif
-          </div>
-          <div style={{ padding: 10, border: "1px solid var(--line)", borderTop: "none" }}>
-            <div className="small muted" style={{ marginBottom: 8 }}>
-              Bar = biaya kumulatif per periode; garis = % progres.
-            </div>
-            <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 110 }}>
-              {curve.periods.map((p) => (
-                <div key={p.period} title={`Hari ${p.day}: ${p.percent_complete}% · Rp ${fmtMoney(p.cumulative_cost)}`}
-                  style={{
-                    flex: 1, minWidth: 2,
-                    height: `${Math.max(2, (p.cumulative_cost / maxCost) * 100)}%`,
-                    background: "var(--accent)", opacity: 0.55,
-                  }} />
-              ))}
-            </div>
-            <div className="small muted mono" style={{ marginTop: 8 }}>
-              {curve.periods.length} periode · akhir {curve.periods.length ? curve.periods[curve.periods.length - 1].percent_complete.toFixed(1) : 0}%
-            </div>
-          </div>
-        </div>
-
-        <div>
-          <div className="section-label" style={{ position: "static", border: "1px solid var(--line)" }}>
-            Histogram sumber daya (orang/hari)
-          </div>
-          <div style={{ padding: 10, border: "1px solid var(--line)", borderTop: "none" }}>
-            {resources.resources.map((r) => {
-              const series = resources.series[r] ?? [];
-              const max = Math.max(...series, 1);
-              const peak = Math.max(...series, 0);
-              return (
-                <div key={r} style={{ marginBottom: 10 }}>
-                  <div className="small mono" style={{ marginBottom: 3 }}>
-                    {r} — puncak {peak}
-                  </div>
-                  <div style={{ display: "flex", alignItems: "flex-end", gap: 1, height: 26 }}>
-                    {series.map((v, i) => (
-                      <div key={i} title={`hari ${i + 1}: ${v}`}
-                        style={{
-                          flex: 1, minWidth: 1,
-                          height: `${Math.max(2, (v / max) * 100)}%`,
-                          background: v > 0 ? "var(--ok)" : "var(--line)",
-                          opacity: v > 0 ? 0.7 : 0.3,
-                        }} />
-                    ))}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+      <div className="row wrap" style={{ gap: 10, marginBottom: 12 }}>
+        <button className="btn primary" onClick={run} disabled={busy}>
+          {busy ? "Menghitung…" : "Hitung CPM"}
+        </button>
+        <button className="btn" onClick={() => setRows((r) => [...r, { id: "", name: "", duration: 1, pred: "", resources: "", cost: 0 }])}>
+          Tambah aktivitas
+        </button>
       </div>
-    </>
+
+      {err && <div className="note small" style={{ borderColor: "var(--bad)", color: "var(--bad)", marginBottom: 12 }}>{err}</div>}
+
+      {res && (
+        <>
+          {res.project_duration !== undefined && (
+            <div className="kv-grid" style={{ marginBottom: 12 }}>
+              <div className="kv"><div className="k">Durasi proyek</div><div className="v mono">{res.project_duration} hari</div></div>
+              <div className="kv"><div className="k">Aktivitas kritis</div><div className="v mono">{res.activities.filter((a) => a.critical).length}</div></div>
+            </div>
+          )}
+          <table className="table small">
+            <thead>
+              <tr><th>ID</th><th>Pekerjaan</th><th>Durasi</th><th>ES</th><th>EF</th><th>LS</th><th>LF</th><th>Float</th><th>Kritis</th></tr>
+            </thead>
+            <tbody>
+              {res.activities.map((a) => (
+                <tr key={a.id} style={{ fontWeight: a.critical ? 600 : 400 }}>
+                  <td className="mono">{a.id}</td>
+                  <td>{a.name}</td>
+                  <td className="mono">{a.duration}</td>
+                  <td className="mono">{a.es}</td>
+                  <td className="mono">{a.ef}</td>
+                  <td className="mono">{a.ls}</td>
+                  <td className="mono">{a.lf}</td>
+                  <td className="mono">{a.total_float}</td>
+                  <td style={{ color: a.critical ? "var(--bad)" : "var(--muted)" }}>{a.critical ? "ya" : "—"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {res.notes && res.notes.length > 0 && (
+            <ul className="small muted" style={{ margin: "8px 0 0 18px" }}>
+              {res.notes.map((n, i) => <li key={i}>{n}</li>)}
+            </ul>
+          )}
+        </>
+      )}
+    </div>
   );
 }

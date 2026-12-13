@@ -30,7 +30,6 @@ const FoundationWorkspace = lazy(() => import("./components/FoundationWorkspace"
 const HydraulicsWorkspace = lazy(() => import("./components/HydraulicsWorkspace"));
 const ScheduleWorkspace = lazy(() => import("./components/ScheduleWorkspace"));
 const FabricationWorkspace = lazy(() => import("./components/FabricationWorkspace"));
-const CostWorkspace = lazy(() => import("./components/CostWorkspace"));
 const TwinWorkspace = lazy(() => import("./components/TwinWorkspace"));
 const QualityWorkspace = lazy(() => import("./components/QualityWorkspace"));
 const HseWorkspace = lazy(() => import("./components/HseWorkspace"));
@@ -533,7 +532,6 @@ export default function App() {
             {view === "hydraulics" && <HydraulicsWorkspace log={log} />}
             {view === "schedule" && <ScheduleWorkspace log={log} />}
             {view === "fabrication" && <FabricationWorkspace log={log} />}
-            {view === "cost" && <CostWorkspace log={log} />}
             {view === "boq" && <BoqWorkspace log={log} />}
             {view === "estimation" && <EstimationWorkspace log={log} />}
             {view === "design-import" && (
@@ -558,7 +556,7 @@ export default function App() {
             {view === "concrete" && <ConcreteWorkspace log={log} />}
             {view === "ar" && <ArWorkspace log={log} />}
             {view === "drone" && <DroneWorkspace log={log} />}
-            {view === "copilot" && <CopilotWorkspace log={log} />}
+            {view === "copilot" && <CopilotWorkspace log={log} model={model} />}
             {view === "seismic" && <SeismicWorkspace log={log} />}
             {view === "epm" && <EpmWorkspace log={log} />}
             {view === "survey" && <SurveyWorkspace log={log} />}
